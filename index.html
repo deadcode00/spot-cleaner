@@ -46,6 +46,7 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 <div data-panel="select">
   <div class="row"><button data-mode="brush" class="on">Brush</button><button data-mode="colour">Colour</button><button data-mode="object">Object</button><button id="erase">Erase</button><button id="ai">AI: off</button></div>
   <div class="slider"><span id="slabel">Brush size</span><input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size or selection tightness"></div>
+  <div class="slider" id="rangerow" hidden><span>Colour range</span><input id="range" type="range" min="4" max="160" value="44" aria-label="Colour range"></div>
   <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><button id="bgblur">Depth blur</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
 </div>
 <div data-panel="clone" hidden>
@@ -127,13 +128,13 @@ function drawOver(){
   if(sel){ox.save();ox.drawImage(sel.mask,0,0);ox.globalCompositeOperation='source-in';ox.fillStyle='rgba(255,60,90,.5)';ox.fillRect(0,0,over.width,over.height);ox.restore()}
   if(tab==='clone'&&cloneSource){ox.save();ox.lineWidth=2*px;ox.strokeStyle='#fff';ox.beginPath();ox.arc(...cloneSource,cloneRadius(),0,7);ox.stroke();ox.restore()}
   if(tab==='crop'&&cropBox){const [a,b,w,h]=cropBox;ox.fillStyle='rgba(0,0,0,.6)';ox.fillRect(0,0,c.width,c.height);ox.clearRect(a,b,w,h);ox.strokeStyle='#fff';ox.lineWidth=2*px;ox.strokeRect(a,b,w,h)}
-  $('actions').hidden=!sel;buttons()
+  $('actions').hidden=!sel;$('rangerow').hidden=mode!=='colour';buttons()
 }
 
 // ---------- selection ----------
 function newSel(margin){sel={mask:canvasOf(c.width,c.height),margin}}
 function clearSel(){sel=null;found=null;erasing=false;$('erase').classList.remove('on');labels();drawOver()}
-function labels(){$('slabel').textContent=found&&!erasing?'Tighter':'Brush size'}
+function labels(){$('slabel').textContent=found&&!found.data&&!erasing?'Tighter':'Brush size'}
 function paintMask(stroke){
   if(!sel){if(erasing)return drawOver();newSel(0)}
   const m=sel.mask.getContext('2d');m.save();m.globalCompositeOperation=erasing?'destination-out':'source-over';stroke.draw(m,0,0,0);m.restore();
@@ -159,7 +160,7 @@ function build(){
   const s=+$('size').value;let m,share;
   if(found.data){
     // differences in hue count for more than brightness, so soft shading stays selected
-    const {data,seed}=found,limit=(62-6*s)**2;
+    const {data,seed}=found,limit=(+$('range').value)**2;
     const parts=i=>{const R=data[i*4],G=data[i*4+1],B=data[i*4+2],Y=.3*R+.59*G+.11*B;return [Y*.6,(R-Y)*1.5,(B-Y)*1.5]},a=parts(seed);
     [m,share]=flood(c.width,c.height,seed,n=>{const q=parts(n);return (q[0]-a[0])**2+(q[1]-a[1])**2+(q[2]-a[2])**2<=limit})
   }else{
@@ -168,7 +169,7 @@ function build(){
   }
   const o=sel.mask.getContext('2d');o.clearRect(0,0,c.width,c.height);o.drawImage(m,...(found.crop||[0,0]));drawOver();return share
 }
-const hint=share=>say(share>.5?'That is a lot. Zoom in, slide right, or Erase.':'Choose an action, or adjust with the slider or Erase');
+const hint=share=>say(share>.5?'That is a lot. Lower the range or tightness, or Erase.':'Choose an action, or adjust with the slider or Erase');
 function pickColour(point){
   clearSel();newSel(2);
   const u=Math.max(0,Math.min(c.width-1,point[0]|0)),v=Math.max(0,Math.min(c.height-1,point[1]|0));
@@ -210,12 +211,15 @@ async function pickObject(point){
 all('[data-mode]').forEach(b=>b.onclick=async()=>{
   if(busy||pointer)return;const next=b.dataset.mode;clearSel();
   if(next==='object'){busy=true;say('Loading selector…');try{await loadSam()}catch(e){step();busy=false;return say('Selector failed: '+e.message)}busy=false}
-  mode=next;all('[data-mode]').forEach(o=>o.classList.toggle('on',o===b));
+  mode=next;all('[data-mode]').forEach(o=>o.classList.toggle('on',o===b));drawOver();
   say({brush:'Paint over what you want to change',colour:'Tap an area of one colour',object:'Tap a whole object'}[mode])
 });
 $('erase').onclick=()=>{if(busy||!sel)return say('Select something first');erasing=!erasing;$('erase').classList.toggle('on',erasing);labels()};
 $('clear').onclick=()=>{if(!busy)clearSel()};
-$('size').oninput=()=>{if(found&&sel&&!erasing&&idle()){build()}};
+$('size').oninput=()=>{if(found&&!found.data&&sel&&!erasing&&idle())build()};
+// redraw at most once per frame while dragging; a big area takes a moment
+let ranging=false;
+$('range').oninput=()=>{if(ranging||!found||!found.data||!sel||erasing||!idle())return;ranging=true;setTimeout(()=>{ranging=false;if(found&&found.data&&sel)hint(build())},80)};
 
 // ---------- actions on the selection ----------
 // soft-edged copy of the selection as alpha values (0-255)
