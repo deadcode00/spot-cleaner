@@ -122,6 +122,7 @@ function selectedShape(){
 }
 // Turn the model's scores into a selection; the slider sets how strict it is
 function build(){
+  if(found.data)return buildColour();
   const {values,w,h,seed,flip,crop}=found,score=i=>flip?1-values[i]:values[i];
   const limit=Math.min(.3+.068*$('size').value,score(seed)*.98);
   const m=canvasOf(w,h),mx=m.getContext('2d'),md=mx.createImageData(w,h),seen=new Uint8Array(w*h),queue=[seed];seen[seed]=1;let count=0;
@@ -170,14 +171,39 @@ async function loadSam(){
   sam=await T.InteractiveSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:TOUCH,delegate:'CPU'},outputCategoryMask:false,outputConfidenceMasks:true});
   step();
 }
+// Select cycles: off (brush), colour (touching pixels of similar colour), object (AI)
+let kind='off';
+const label=()=>{$('pick').textContent='Select: '+kind};
 $('pick').onclick=async()=>{
   if(busy||loading||current)return;
-  if(picking){picking=false;clearSel();$('pick').textContent='Select: off';return say('Brush mode: paint, then tap Clean')}
-  busy=true;$('pick').textContent='Loading…';
-  try{await loadSam();picking=true;say('Tap an object')}catch(e){step();say('Object finder failed: '+e.message)}
-  $('pick').textContent=picking?'Select: on':'Select: off';busy=false
+  const next={off:'colour',colour:'object',object:'off'}[kind];clearSel();
+  if(next==='object'){busy=true;$('pick').textContent='Loading…';
+    try{await loadSam()}catch(e){step();busy=false;kind='off';picking=false;label();return say('Object finder failed: '+e.message)}busy=false}
+  kind=next;picking=kind!=='off';label();
+  say({off:'Brush mode: paint, then tap Clean',colour:'Tap a colour area, such as the white of an eye',object:'Tap a whole object'}[kind])
 };
+// Colour fill: spread from the tap while pixels stay close to the tapped colour
+function buildColour(){
+  const {data,w,h,seed,crop}=found,tol=62-6*$('size').value,limit=tol*tol;
+  // differences in hue count for more than differences in brightness, so soft shading stays selected
+  const parts=i=>{const R=data[i*4],G=data[i*4+1],B=data[i*4+2],Y=.3*R+.59*G+.11*B;return [Y*.6,(R-Y)*1.5,(B-Y)*1.5]},start=parts(seed);
+  const m=canvasOf(w,h),mx=m.getContext('2d'),md=mx.createImageData(w,h),seen=new Uint8Array(w*h),queue=[seed];seen[seed]=1;let count=0;
+  while(queue.length){const i=queue.pop(),u=i%w;md.data[i*4+3]=255;count++;
+    for(const n of [u>0?i-1:-1,u<w-1?i+1:-1,i-w,i+w])if(n>=0&&n<w*h&&!seen[n]){seen[n]=1;
+      const q=parts(n),a=q[0]-start[0],b=q[1]-start[1],d=q[2]-start[2];if(a*a+b*b+d*d<=limit)queue.push(n)}}
+  mx.putImageData(md,0,0);
+  const o=sel.mask.getContext('2d');o.clearRect(0,0,c.width,c.height);o.drawImage(m,crop[0],crop[1]);render();
+  return count/(w*h)
+}
+function pickColour(point){
+  clearSel();newSel(2);
+  const u=Math.max(0,Math.min(c.width-1,point[0]|0)),v=Math.max(0,Math.min(c.height-1,point[1]|0));
+  found={data:sel.base.data,w:c.width,h:c.height,seed:v*c.width+u,crop:[0,0]};setSlider();
+  const share=build();
+  say(share>.3?'That is a lot. Slide right to select less.':'Tap Clean, or adjust with the slider or Erase')
+}
 async function pick(point){
+  if(kind==='colour')return pickColour(point);
   clearSel();busy=true;say('Finding object…');
   const base=x.getImageData(0,0,c.width,c.height);
   try{
