@@ -16,13 +16,17 @@ input[type=range]{flex:1}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px;overflow:hidden}
 canvas{max-width:100%;max-height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #msg{font-size:13px;text-align:center;padding:4px;color:#aaa}
+#loupe{position:fixed;width:150px;height:150px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 12px #000a;pointer-events:none;z-index:5}
+#loupe[hidden]{display:none}
+#orig{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
 </style>
 </head>
 <body>
 <nav><label class="btn primary">Open photo<input id="file" type="file" accept="image/*" hidden></label>
-<button id="ai">AI: off</button><button id="pick">Select: off</button><button id="zoom">Zoom 1×</button><button id="undo" disabled>Undo</button><button id="save" disabled>Save</button></nav>
+<button id="ai">AI: off</button><button id="pick">Select: off</button><button id="zoom">Zoom 1×</button><button id="orig">Hold: original</button><button id="undo" disabled>Undo</button><button id="save" disabled>Save</button></nav>
 <main><canvas id="c" width="1" height="1"></canvas></main>
-<div id="msg">Open a photo, then paint over a spot. Then tap Clean. Hold still to see the original.</div>
+<canvas id="loupe" width="300" height="300" hidden></canvas>
+<div id="msg">Open a photo, then paint over a spot. Then tap Clean. A magnifier shows where you are.</div>
 <nav><button id="remove" class="primary" hidden>Clean</button>Brush <input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size"></nav>
 <script>
 const $=id=>document.getElementById(id), c=$('c'), x=c.getContext('2d',{willReadFrequently:true});
@@ -42,7 +46,20 @@ $('file').onchange=async e=>{
 const pos=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
 const radius=()=>Math.max(2,$('size').value*c.width/c.getBoundingClientRect().width*3);
 function stroke(a,b){x.save();x.strokeStyle='rgba(255,60,90,.5)';x.lineCap='round';x.lineWidth=radius()*2;x.beginPath();x.moveTo(...a);x.lineTo(...b);x.stroke();x.restore()}
-// One finger selects, holding still shows the original, two fingers zoom and move
+// One finger selects with a magnifier above it, two fingers zoom and move
+function loupe(e){
+  const l=$('loupe'),g=l.getContext('2d'),main=document.querySelector('main').getBoundingClientRect(),rect=c.getBoundingClientRect(),[px,py]=pos(e);
+  // sit in the top corner away from the finger, so the finger never covers it
+  l.style.left=(e.clientX<main.left+main.width/2?main.right-166:main.left+10)+'px';l.style.top=(main.top+8)+'px';l.hidden=false;
+  const perCss=c.width/rect.width,mag=3,span=150*perCss/mag,k=300/span;
+  g.fillStyle='#000';g.fillRect(0,0,300,300);g.imageSmoothingEnabled=false;
+  g.drawImage(c,px-span/2,py-span/2,span,span,0,0,300,300);
+  const ring=(color,width)=>{g.strokeStyle=color;g.lineWidth=width;g.beginPath();
+    if(!picking)g.arc(150,150,radius()*k,0,7);
+    g.moveTo(130,150);g.lineTo(170,150);g.moveTo(150,130);g.lineTo(150,170);g.stroke()};
+  ring('#000',5);ring('#fff',2)
+}
+const noLoupe=()=>$('loupe').hidden=true;
 const view={z:1,x:0,y:0},fingers=new Map();let pinch=null;
 function setView(z,tx,ty){
   view.z=Math.max(1,Math.min(8,z));
@@ -54,24 +71,29 @@ function setView(z,tx,ty){
 $('zoom').onclick=()=>setView(view.z<2?2:view.z<4?4:1,view.x*2,view.y*2);
 const two=()=>{const [a,b]=[...fingers.values()],r=document.querySelector('main').getBoundingClientRect();
   return {d:Math.hypot(a[0]-b[0],a[1]-b[1])||1,x:(a[0]+b[0])/2-r.left-r.width/2,y:(a[1]+b[1])/2-r.top-r.height/2}};
-function cancelStroke(){clearTimeout(hold);if(current){x.putImageData(current,0,0);current=null}else if(points)x.putImageData(before,0,0);points=null;finger=null}
+function cancelStroke(){noLoupe();if(current){x.putImageData(current,0,0);current=null}else if(points)x.putImageData(before,0,0);points=null;finger=null}
 const ready=()=>!$('save').disabled;
 c.onpointerdown=e=>{if(!ready())return;c.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(fingers.size===2){cancelStroke();const t=two();pinch={d:t.d,z:view.z,px:(t.x-view.x)/view.z,py:(t.y-view.y)/view.z};return}
   if(fingers.size>1||busy||points||current||pinch)return;finger=e.pointerId;
   before=x.getImageData(0,0,c.width,c.height);points=[pos(e)];start=[e.clientX,e.clientY];if(!picking)stroke(points[0],points[0]);
-  hold=setTimeout(()=>{points=null;current=before;x.putImageData(original,0,0);say('Original. Lift to go back.')},450)};
+  loupe(e)};
 c.onpointermove=e=>{if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(pinch){if(fingers.size<2)return;const t=two(),z=Math.max(1,Math.min(8,pinch.z*t.d/pinch.d));return setView(z,t.x-pinch.px*z,t.y-pinch.py*z)}
-  if(!points||e.pointerId!==finger)return;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>8)clearTimeout(hold);const p=pos(e);if(!picking)stroke(points.at(-1),p);points.push(p)};
+  if(!points||e.pointerId!==finger)return;const p=pos(e);if(!picking)stroke(points.at(-1),p);points.push(p);loupe(e)};
 function lift(e){fingers.delete(e.pointerId);if(pinch){if(!fingers.size)pinch=null;return true}return false}
-function release(e){if(e.pointerId!==finger)return false;finger=null;clearTimeout(hold);if(!current)return true;x.putImageData(current,0,0);current=null;say(sel?'Tap Clean to remove the red area':'Showing your edit');return false}
+function release(e){if(e.pointerId!==finger)return false;finger=null;noLoupe();return true}
+// Press and hold the button to compare with the original
+$('orig').onpointerdown=e=>{e.preventDefault();if(!ready()||busy||points||current)return;$('orig').setPointerCapture(e.pointerId);
+  current=x.getImageData(0,0,c.width,c.height);x.putImageData(original,0,0);say('Original. Lift to go back.')};
+$('orig').onpointerup=$('orig').onpointercancel=()=>{if(!current)return;x.putImageData(current,0,0);current=null;say(sel?'Tap Clean to remove the red area':'Showing your edit')};
+$('orig').oncontextmenu=e=>e.preventDefault();
 c.onpointercancel=e=>{if(!lift(e)&&e.pointerId===finger)cancelStroke()};
 c.oncontextmenu=e=>e.preventDefault();
 c.onpointerup=e=>{
   if(lift(e))return;
   if(!release(e)||!points)return;const pts=points,r=radius();points=null;x.putImageData(before,0,0);
-  if(picking)return pick(pts[0]);
+  if(picking)return pick(pts.at(-1));
   addStroke(strokeShape(pts,r))
 };
 // Painted strokes only mark the area; several can be added before tapping Clean
