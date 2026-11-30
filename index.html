@@ -33,7 +33,7 @@ $('file').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f||busy)return;clearSel();
   const img=new Image();img.src=URL.createObjectURL(f);
   try{await img.decode()}catch{return say('Could not open that photo')}
-  const k=Math.min(1,4096/Math.max(img.width,img.height));
+  const k=Math.min(1,2560/Math.max(img.width,img.height));
   c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
   x.drawImage(img,0,0,c.width,c.height);original=x.getImageData(0,0,c.width,c.height);points=null;current=null;clearTimeout(hold);URL.revokeObjectURL(img.src);
   sel=null;$('remove').hidden=true;setView(1,0,0);history=[];name=f.name.replace(/\.[^.]+$/,'');$('undo').disabled=true;$('save').disabled=false;
@@ -97,21 +97,22 @@ function apply(shape,prev){
     let ok,note='';
     if(useAI){try{ok=await aiHeal(shape)}catch(e){x.putImageData(prev,0,0);note='AI failed, used basic. ';ok=heal(shape)}}
     else ok=heal(shape);
-    if(ok){history.push(prev);if(history.length>5)history.shift();$('undo').disabled=false;say(note+'Done. Undo if it looks wrong.')}
+    if(ok){history.push(prev);if(history.length>3)history.shift();$('undo').disabled=false;say(note+'Done. Undo if it looks wrong.')}
     else say(note+'Too large for basic mode. Turn AI on.');
     busy=false
   },30)
 }
 
-// Tap to select: SlimSAM finds the whole object under the finger
-const TF='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5';
+// Tap to select: MediaPipe MagicTouch, a small model made for phones
+const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const TOUCH='https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite';
 let picking=false,sam=null,sel=null;
 function clearSel(){if(sel){x.putImageData(sel.base,0,0);sel=null}$('remove').hidden=true}
 async function loadSam(){
   if(sam)return;
   say('Loading object finder (first time downloads it)…');
-  const T=await import(TF),id='Xenova/slimsam-77-uniform';
-  sam={T,model:await T.SamModel.from_pretrained(id,{dtype:'q8',device:'wasm'}),proc:await T.AutoProcessor.from_pretrained(id)};
+  const T=await import(MP+'/vision_bundle.mjs'),files=await T.FilesetResolver.forVisionTasks(MP+'/wasm');
+  sam=await T.InteractiveSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:TOUCH,delegate:'CPU'},outputCategoryMask:true,outputConfidenceMasks:false});
 }
 $('pick').onclick=async()=>{
   if(busy||loading||current)return;
@@ -128,16 +129,15 @@ async function pick(point){
     const k=Math.min(1,1024/Math.max(c.width,c.height)),s=document.createElement('canvas');
     s.width=Math.round(c.width*k);s.height=Math.round(c.height*k);
     const sx=s.getContext('2d');sx.drawImage(c,0,0,s.width,s.height);
-    const image=new sam.T.RawImage(sx.getImageData(0,0,s.width,s.height).data,s.width,s.height,4).rgb();
-    const inputs=await sam.proc(image,{input_points:[[[point[0]*k,point[1]*k]]]});
-    const out=await sam.model(inputs);
-    const masks=await sam.proc.post_process_masks(out.pred_masks,inputs.original_sizes,inputs.reshaped_input_sizes);
-    const scores=out.iou_scores.data;let best=0;for(let i=1;i<scores.length;i++)if(scores[i]>scores[best])best=i;
-    const [h,w]=masks[0].dims.slice(-2),bits=masks[0].data,offset=best*w*h;
+    const result=sam.segment(s,{keypoint:{x:point[0]/c.width,y:point[1]/c.height}}),mask=result.categoryMask;
+    const w=mask.width,h=mask.height,values=mask.getAsUint8Array();
+    // the object is whatever shares the label found under the finger
+    const label=values[Math.min(h-1,point[1]/c.height*h|0)*w+Math.min(w-1,point[0]/c.width*w|0)];
     const m=document.createElement('canvas');m.width=w;m.height=h;const mx=m.getContext('2d'),md=mx.createImageData(w,h);
     let x0=w,y0=h,x1=0,y1=0,count=0;
-    for(let i=0;i<w*h;i++){if(!bits[offset+i])continue;md.data.set([255,60,90,255],i*4);const u=i%w,v=i/w|0;count++;
+    for(let i=0;i<w*h;i++){if(values[i]!==label)continue;md.data.set([255,60,90,255],i*4);const u=i%w,v=i/w|0;count++;
       if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v}
+    result.close();
     if(!count)throw new Error('nothing found there');
     if(count>w*h*.6)throw new Error('that selects most of the photo, tap a smaller object');
     mx.putImageData(md,0,0);
