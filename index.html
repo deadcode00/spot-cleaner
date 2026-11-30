@@ -62,7 +62,12 @@ body:not([data-active=heal]) #ai{display:none}
 #applyAdjust,#applyCrop{display:none}
 #fx{position:absolute;inset:0;pointer-events:none}
 #fx>div{position:absolute;inset:0}
-#fxtint{mix-blend-mode:soft-light}
+#fxtint,#fxtint2{mix-blend-mode:soft-light}
+[data-panel=adjust]{max-height:min(46dvh,340px);display:flex;flex-direction:column;min-height:0}
+[data-panel=adjust] .sliders{overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1 1 auto}
+#sheet,#expsheet{background:#1c1c1f;border-radius:18px 18px 0 0;padding:12px 8px 4px}
+#expsheet .row{padding:4px 0}
+#expsheet .row button{flex:1;min-height:44px}
 </style>
 </head>
 <body>
@@ -73,11 +78,17 @@ body:not([data-active=heal]) #ai{display:none}
   <button class="icon" id="orig" aria-label="Hold to see original"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button id="zoom" class="icon">1×</button>
   <button class="icon" id="save" aria-label="Save" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg></button>
 </div>
-<main><div id="stage"><canvas id="c" width="1" height="1"></canvas><canvas id="over" width="1" height="1"></canvas><div id="fx" hidden><div id="fxtint"></div><div id="fxvig"></div></div></div><label id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg><b>Open a photo</b><small>Tap here to start</small><input id="file2" type="file" accept="image/*" hidden></label></main>
+<main><div id="stage"><canvas id="c" width="1" height="1"></canvas><canvas id="over" width="1" height="1"></canvas><div id="fx" hidden><div id="fxtint"></div><div id="fxtint2"></div><div id="fxvig"></div></div></div><label id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg><b>Open a photo</b><small>Tap here to start</small><input id="file2" type="file" accept="image/*" hidden></label></main>
 <canvas id="loupe" width="280" height="280" hidden></canvas>
 <div id="msg"></div>
 
 <div id="sheet" hidden><div class="grid"><button data-tool="heal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="M10 10h.01M14 14h.01M12 12h.01"/></svg><span>Remove</span></button><button data-tool="recolour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3s7 7 7 11a7 7 0 0 1-14 0c0-4 7-11 7-11z"/></svg><span>Recolour</span></button><button data-tool="cutout"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M8 15 18 4M16 15 6 4"/></svg><span>Cut out</span></button><button data-tool="blur"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="2 3"/></svg><span>Depth blur</span></button><button data-tool="fill"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7 21c0-7 10-7 10 0"/></svg><span>BG colour</span></button><button data-tool="clone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 8h4v4H6v-4h4zM5 20h14"/></svg><span>Clone</span></button><button data-tool="adjust"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Adjust</span></button><button data-tool="crop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v15h15M2 7h15v15"/></svg><span>Crop</span></button></div></div>
+<div id="expsheet" hidden>
+  <div class="row" id="expformat"><button data-exp="jpg" class="on">JPG</button><button data-exp="png">PNG</button></div>
+  <div class="row" id="expsize"><button data-size="0" class="on">Original</button><button data-size="1920">1920 px</button><button data-size="1280">1280 px</button></div>
+  <div class="row" id="expqual"><button data-q="95" class="on">High</button><button data-q="85">Medium</button><button data-q="70">Small</button></div>
+  <div class="row"><button id="expGo" class="primary">Save</button><button id="expClose">Cancel</button></div>
+</div>
 <div id="home"><button id="toolsBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h2m4 0h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Tools</span></button></div>
 <div id="editor" hidden>
 <div data-panel="select">
@@ -91,12 +102,17 @@ body:not([data-active=heal]) #ai{display:none}
   <div class="slider"><span>Brush size</span><input id="csize" type="range" min="1" max="10" value="4" aria-label="Clone brush size"></div>
 </div>
 <div data-panel="adjust" hidden>
+  <div class="sliders">
   <div class="slider"><span>Brightness</span><input id="bright" type="range" min="50" max="150" value="100" aria-label="Brightness"></div>
   <div class="slider"><span>Contrast</span><input id="contrast" type="range" min="50" max="150" value="100" aria-label="Contrast"></div>
+  <div class="slider"><span>Highlights</span><input id="high" type="range" min="-100" max="100" value="0" aria-label="Highlights, rescue or brighten"></div>
+  <div class="slider"><span>Shadows</span><input id="shadow" type="range" min="-100" max="100" value="0" aria-label="Shadows, lift or deepen"></div>
   <div class="slider"><span>Saturation</span><input id="satur" type="range" min="0" max="200" value="100" aria-label="Saturation"></div>
   <div class="slider"><span>Warmth</span><input id="warm" type="range" min="-50" max="50" value="0" aria-label="Warmth, cool to warm"></div>
+  <div class="slider"><span>Tint</span><input id="tint" type="range" min="-50" max="50" value="0" aria-label="Tint, green to magenta"></div>
   <div class="slider"><span>Vignette</span><input id="vig" type="range" min="0" max="100" value="0" aria-label="Vignette"></div>
   <div class="slider"><span>Sharpen</span><input id="sharp" type="range" min="0" max="100" value="0" aria-label="Sharpen"></div>
+  </div>
   <div class="row"><button id="applyAdjust" class="primary">Apply</button><button id="resetAdjust">Reset</button></div>
 </div>
 <div data-panel="crop" hidden>
@@ -394,50 +410,97 @@ function stamp(p){
 function stampLine(a,b){const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/(clone.r*.3)));for(let i=1;i<=n;i++)stamp([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n])}
 
 // ---------- adjust ----------
-// wm is warmth -1 (cool) to 1 (warm), v is vignette 0 to 1, sa is saturation 0 to 2
-const values=()=>({b:$('bright').value/100,k:$('contrast').value/100,sa:$('satur').value/100,wm:$('warm').value/50,v:$('vig').value/100,s:$('sharp').value/100});
-const moved=()=>{const q=values();return q.b!==1||q.k!==1||q.sa!==1||!!q.wm||!!q.v||!!q.s};
+// wm is warmth -1 (cool) to 1 (warm), ti is tint -1 (green) to 1 (magenta),
+// hi and sh are highlights and shadows -1 to 1, v is vignette 0 to 1, sa is saturation 0 to 2
+const values=()=>({b:$('bright').value/100,k:$('contrast').value/100,sa:$('satur').value/100,
+  wm:$('warm').value/50,ti:$('tint').value/50,hi:$('high').value/100,sh:$('shadow').value/100,
+  v:$('vig').value/100,s:$('sharp').value/100});
+const moved=()=>{const q=values();return q.b!==1||q.k!==1||q.sa!==1||!!q.wm||!!q.ti||!!q.hi||!!q.sh||!!q.v||!!q.s};
 // Vignette maths, shared by the live overlay and Apply so what you see is what you get:
 // d runs 0 at the centre to 1 at the edges and 1.4 at the corners; darkness starts at 0.55
 const VIGN=o=>'radial-gradient(ellipse 70% 70% at 50% 50%,rgba(0,0,0,0) 39%,rgba(0,0,0,'+(o*0.9)+') 100%)';
-function preview(){
-  const {b,k,sa,wm,v}=values(),fx=$('fx'),tint=$('fxtint'),vig=$('fxvig');
-  if(tab!=='adjust'){c.style.filter='';fx.hidden=true;return}
-  c.style.filter=(b!==1||k!==1||sa!==1)?'brightness('+b+') contrast('+k+') saturate('+sa+')':'';
-  // warmth is previewed as a soft-light tint; Apply shifts the channels directly
-  const a=Math.abs(wm)*.42;
-  tint.style.background=a?(wm>0?'rgba(255,168,92,':'rgba(92,150,255,')+a+')':'transparent';
-  vig.style.background=v?VIGN(v):'none';
-  fx.hidden=!(a||v)
+// One pass over the pixels. Apply and the tone preview both call it, so they agree.
+// Highlights and shadows move a pixel's brightness and then scale its colour, so a lift
+// stays the same colour instead of turning grey.
+function adjustPass(d,w,h,p){
+  const {b,k,sa,wm,ti,hi,sh,v,s}=p;
+  if(b!==1||k!==1||sa!==1||wm||ti||hi||sh)for(let i=0;i<d.length;i+=4){
+    let r=d[i],g=d[i+1],bl=d[i+2];
+    if(b!==1){r=Math.min(255,r*b);g=Math.min(255,g*b);bl=Math.min(255,bl*b)}
+    if(k!==1){r=(r-127.5)*k+127.5;g=(g-127.5)*k+127.5;bl=(bl-127.5)*k+127.5}
+    // keep the brightness of each pixel while scaling its colour
+    if(sa!==1){const l=.2126*r+.7152*g+.0722*bl;r=l+(r-l)*sa;g=l+(g-l)*sa;bl=l+(bl-l)*sa}
+    // warmth: lift red, drop blue, leave the greens alone so skin tones hold up
+    if(wm){r+=wm*20;g+=wm*5;bl-=wm*20}
+    // tint: green to magenta, the axis warmth cannot reach
+    if(ti){r+=ti*16;g-=ti*18;bl+=ti*6}
+    if(hi||sh){
+      const Y=(.2126*r+.7152*g+.0722*bl)/255;let dY=0;
+      if(sh){const q=1-Y;dY+=sh*.42*q*q}
+      if(hi&&Y>.5){const q=(Y-.5)*2;dY+=hi*.28*q*q}
+      if(dY){const Y2=Math.max(0,Math.min(1,Y+dY)),f=Y>.004?Y2/Y:1;r*=f;g*=f;bl*=f}
+    }
+    d[i]=r;d[i+1]=g;d[i+2]=bl
+  }
+  if(s){const src=new Uint8ClampedArray(d);for(let y=1;y<h-1;y++)for(let u=1;u<w-1;u++){const i=(y*w+u)*4;
+    for(let n=0;n<3;n++){const j=i+n;d[j]=src[j]+s*(4*src[j]-src[j-4]-src[j+4]-src[j-w*4]-src[j+w*4])*.5}}}
+  // vignette last, so sharpening never catches the falloff and makes rings
+  if(v){
+    const cx=w/2,cy=h/2,col=new Float32Array(w);
+    for(let u=0;u<w;u++){const nx=(u+.5-cx)/cx;col[u]=nx*nx}
+    for(let y=0;y<h;y++){const ny=(y+.5-cy)/cy,vy=ny*ny;
+      for(let u=0;u<w;u++){let t=(Math.sqrt(col[u]+vy)-.55)/.85;t=t<0?0:t>1?1:t;
+        const f=1-v*.9*t;if(f===1)continue;const i=(y*w+u)*4;d[i]*=f;d[i+1]*=f;d[i+2]*=f}}
+  }
 }
-function resetAdjust(){$('bright').value=100;$('contrast').value=100;$('satur').value=100;$('warm').value=0;$('vig').value=0;$('sharp').value=0;preview()}
-$('bright').oninput=$('contrast').oninput=$('satur').oninput=$('warm').oninput=$('vig').oninput=$('sharp').oninput=preview;$('resetAdjust').onclick=resetAdjust;
+// CSS filters cannot show a tone curve, so highlights and shadows are previewed by running
+// the real pass on a small copy of the photo and laying it over the canvas
+let toneOn=false,toneQueued=0;
+function tonePreview(p){
+  const W=Math.min(c.width,480),H=Math.max(1,Math.round(c.height*W/c.width));
+  const t=canvasOf(W,H),tx=t.getContext('2d',{willReadFrequently:true});
+  tx.imageSmoothingQuality='high';tx.drawImage(c,0,0,W,H);
+  const img=tx.getImageData(0,0,W,H);adjustPass(img.data,W,H,{...p,v:0,s:0});tx.putImageData(img,0,0);
+  ox.clearRect(0,0,over.width,over.height);ox.imageSmoothingQuality='high';ox.drawImage(t,0,0,c.width,c.height);toneOn=true
+}
+// a drag fires many input events, so never run more than one preview per frame
+function toneSoon(){
+  if(toneQueued)return;
+  toneQueued=requestAnimationFrame(()=>{
+    toneQueued=0;const p=values();
+    if(tab==='adjust'&&(p.hi||p.sh))tonePreview(p)
+  })
+}
+function clearTone(){if(toneQueued){cancelAnimationFrame(toneQueued);toneQueued=0}if(toneOn){toneOn=false;ox.clearRect(0,0,over.width,over.height)}}
+function preview(){
+  const p=values(),{b,k,sa,wm,ti,v,hi,sh}=p,fx=$('fx'),t1=$('fxtint'),t2=$('fxtint2'),vig=$('fxvig');
+  if(tab!=='adjust'){c.style.filter='';fx.hidden=true;clearTone();return}
+  const wa=Math.abs(wm)*.42,ta=Math.abs(ti)*.30,tone=!!(hi||sh);
+  if(tone){
+    // the small pass already has brightness, warmth and tint in it, so the CSS layers step aside
+    c.style.filter='';t1.style.background='transparent';t2.style.background='transparent';toneSoon()
+  }else{
+    clearTone();
+    c.style.filter=(b!==1||k!==1||sa!==1)?'brightness('+b+') contrast('+k+') saturate('+sa+')':'';
+    // warmth and tint are previewed as soft-light tints; Apply shifts the channels directly
+    t1.style.background=wa?(wm>0?'rgba(255,168,92,':'rgba(92,150,255,')+wa+')':'transparent';
+    t2.style.background=ta?(ti>0?'rgba(235,80,255,':'rgba(60,210,120,')+ta+')':'transparent'
+  }
+  vig.style.background=v?VIGN(v):'none';
+  fx.hidden=!(v||(!tone&&(wa||ta)))
+}
+function resetAdjust(){$('bright').value=100;$('contrast').value=100;$('satur').value=100;$('warm').value=0;$('tint').value=0;$('high').value=0;$('shadow').value=0;$('vig').value=0;$('sharp').value=0;preview()}
+all('#bright,#contrast,#satur,#warm,#tint,#high,#shadow,#vig,#sharp').forEach(e=>e.oninput=preview);
+$('resetAdjust').onclick=resetAdjust;
 $('applyAdjust').onclick=()=>{
-  if(!idle())return;const {b,k,sa,wm,v,s}=values();if(!moved())return say('Move a slider first');
+  if(!idle())return;const p=values();if(!moved())return say('Move a slider first');
   busy=true;say('Applying…');
   setTimeout(()=>{
-    const prev=snapshot(),img=snapshot(),d=img.data,w=c.width,h=c.height,wf=wm;
-    if(b!==1||k!==1||sa!==1||wf)for(let i=0;i<d.length;i+=4){
-      let r=d[i],g=d[i+1],bl=d[i+2];
-      if(b!==1){r=Math.min(255,r*b);g=Math.min(255,g*b);bl=Math.min(255,bl*b)}
-      if(k!==1){r=(r-127.5)*k+127.5;g=(g-127.5)*k+127.5;bl=(bl-127.5)*k+127.5}
-      // keep the brightness of each pixel while scaling its colour
-      if(sa!==1){const l=.2126*r+.7152*g+.0722*bl;r=l+(r-l)*sa;g=l+(g-l)*sa;bl=l+(bl-l)*sa}
-      // warmth: lift red, drop blue, leave the greens alone so skin tones hold up
-      if(wf){r+=wf*20;g+=wf*5;bl-=wf*20}
-      d[i]=r;d[i+1]=g;d[i+2]=bl
-    }
-    if(s){const src=new Uint8ClampedArray(d);for(let y=1;y<h-1;y++)for(let u=1;u<w-1;u++){const i=(y*w+u)*4;
-      for(let n=0;n<3;n++){const j=i+n;d[j]=src[j]+s*(4*src[j]-src[j-4]-src[j+4]-src[j-w*4]-src[j+w*4])*.5}}}
-    // vignette last, so sharpening never catches the falloff and makes rings
-    if(v){
-      const cx=w/2,cy=h/2,col=new Float32Array(w);
-      for(let u=0;u<w;u++){const nx=(u+.5-cx)/cx;col[u]=nx*nx}
-      for(let y=0;y<h;y++){const ny=(y+.5-cy)/cy,vy=ny*ny;
-        for(let u=0;u<w;u++){let t=(Math.sqrt(col[u]+vy)-.55)/.85;t=t<0?0:t>1?1:t;
-          const f=1-v*.9*t;if(f===1)continue;const i=(y*w+u)*4;d[i]*=f;d[i+1]*=f;d[i+2]*=f}}
-    }
-    x.putImageData(img,0,0);commit(prev);resetAdjust();busy=false;say('Applied')
+    const prev=snapshot(),img=snapshot();
+    adjustPass(img.data,c.width,c.height,p);
+    x.putImageData(img,0,0);
+    clearTone();
+    commit(prev);resetAdjust();busy=false;say('Applied')
   },30)
 };
 
@@ -525,23 +588,63 @@ main.onpointerup=e=>{
 };
 main.oncontextmenu=e=>e.preventDefault();
 
-$('save').onclick=()=>{
-  if(!idle())return;
-  c.toBlob(async blob=>{
-    const file=new File([blob],name+'-edit.png',{type:'image/png'});
+// ---------- save: format, size and quality ----------
+// Remembered between saves, so a repeat save is just Save, then Save again
+const EXP={f:'jpg',q:95,size:0};
+try{Object.assign(EXP,JSON.parse(localStorage.getItem('expset')||'{}'))}catch(e){}
+let expAlpha=false;
+// a transparent area (Cut out) can only be a PNG, so look for one on a small copy
+function hasAlpha(){
+  const k=Math.min(1,160/Math.max(c.width,c.height)),t=canvasOf(Math.max(1,Math.round(c.width*k)),Math.max(1,Math.round(c.height*k)));
+  const tx=t.getContext('2d',{willReadFrequently:true});tx.drawImage(c,0,0,t.width,t.height);
+  const d=tx.getImageData(0,0,t.width,t.height).data;
+  for(let i=3;i<d.length;i+=4)if(d[i]<250)return true;
+  return false
+}
+function syncExport(){
+  all('[data-exp]').forEach(b=>{b.classList.toggle('on',b.dataset.exp===EXP.f);b.disabled=expAlpha&&b.dataset.exp==='jpg'});
+  all('[data-size]').forEach(b=>b.classList.toggle('on',+b.dataset.size===EXP.size));
+  all('[data-q]').forEach(b=>b.classList.toggle('on',+b.dataset.q===EXP.q));
+  $('expqual').hidden=EXP.f!=='jpg'
+}
+function openExport(){
+  if(!idle()||!loaded)return;
+  if(tool)return say('Finish this tool first');
+  expAlpha=hasAlpha();if(expAlpha)EXP.f='png';
+  syncExport();screen('export');
+  say(expAlpha?'Cut out edges stay transparent, so this saves as PNG':'Pick a format, size and quality')
+}
+all('[data-exp]').forEach(b=>b.onclick=()=>{EXP.f=b.dataset.exp;syncExport()});
+all('[data-size]').forEach(b=>b.onclick=()=>{EXP.size=+b.dataset.size;syncExport()});
+all('[data-q]').forEach(b=>b.onclick=()=>{EXP.q=+b.dataset.q;syncExport()});
+$('expClose').onclick=()=>{screen('home');say('')};
+$('expGo').onclick=()=>{
+  if(!idle()||!loaded)return;
+  const jpg=EXP.f==='jpg';
+  try{localStorage.setItem('expset',JSON.stringify({f:EXP.f,q:EXP.q,size:EXP.size}))}catch(e){}
+  let src=c;
+  if(EXP.size&&EXP.size<Math.max(c.width,c.height)){
+    const k=EXP.size/Math.max(c.width,c.height),t=canvasOf(Math.round(c.width*k),Math.round(c.height*k));
+    const tx=t.getContext('2d');tx.imageSmoothingQuality='high';tx.drawImage(c,0,0,t.width,t.height);src=t
+  }
+  screen('home');say('Saving…');
+  src.toBlob(async blob=>{
+    if(!blob)return say('Could not save');
+    const file=new File([blob],name+'-edit.'+(jpg?'jpg':'png'),{type:blob.type});
     // on phones the share sheet offers "Save Image"
     if(matchMedia('(pointer:coarse)').matches&&navigator.canShare&&navigator.canShare({files:[file]})){
       try{await navigator.share({files:[file]});return say('Done')}catch(e){if(e.name==='AbortError')return}
     }
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);say('Saved')
-  },'image/png')
+  },jpg?'image/jpeg':'image/png',jpg?EXP.q/100:undefined)
 };
+$('save').onclick=openExport;
 
 // ---------- tools menu: pick a tool, edit, then keep or discard ----------
 const NAMES={heal:'Remove',recolour:'Recolour',cutout:'Cut out',blur:'Depth blur',fill:'Background colour',clone:'Clone',adjust:'Adjust',crop:'Crop'};
 const FIRST={heal:'Paint over what to remove',recolour:'Select the area to recolour',cutout:'Select what you want to keep',blur:'Select the subject to keep sharp',fill:'Select what you want to keep',clone:'Set a source, then paint',adjust:'Move the sliders',crop:'Pick a shape or draw a box'};
 function screen(name){
-  $('home').hidden=name!=='home';$('sheet').hidden=name!=='sheet';$('editor').hidden=name!=='tool';
+  $('home').hidden=name!=='home';$('sheet').hidden=name!=='sheet';$('expsheet').hidden=name!=='export';$('editor').hidden=name!=='tool';
 }
 $('toolsBtn').onclick=()=>{if(!idle())return;const show=$('sheet').hidden;$('sheet').hidden=!show;say(show?'Choose a tool':'')};
 function openTool(key){
