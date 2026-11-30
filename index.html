@@ -46,7 +46,7 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 <div data-panel="select">
   <div class="row"><button data-mode="brush" class="on">Brush</button><button data-mode="colour">Colour</button><button data-mode="object">Object</button><button id="erase">Erase</button><button id="ai">AI: off</button></div>
   <div class="slider"><span id="slabel">Brush size</span><input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size or selection tightness"></div>
-  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><button id="bgblur">Blur BG</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
+  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><input type="range" id="depth" min="1" max="10" value="5" style="width:90px;flex:none" aria-label="Blur strength"><button id="bgblur">Depth blur</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
 </div>
 <div data-panel="clone" hidden>
   <div class="row"><button id="source">Set source</button></div>
@@ -237,15 +237,34 @@ $('recolour').onclick=()=>act('Recoloured',(d,a)=>{
 });
 $('cutout').onclick=()=>act('Cut out. Save keeps it transparent.',(d,a)=>{for(let i=0;i<a.length;i++)d[i*4+3]=d[i*4+3]*a[i]/255});
 $('bgfill').onclick=()=>act('Background colour changed',(d,a)=>{const col=rgb();for(let i=0;i<a.length;i++){const j=i*4,t=a[i]/255*d[j+3]/255;for(let k=0;k<3;k++)d[j+k]=col[k]+(d[j+k]-col[k])*t;d[j+3]=255}});
-$('bgblur').onclick=()=>act('Background blurred',(d,a)=>{
-  // blur only the background pixels, so the subject's colours do not bleed into it
-  const w=c.width,h=c.height,sw=Math.max(8,w>>3),sh=Math.max(8,h>>3),bg=canvasOf(w,h),bx=bg.getContext('2d');
-  const only=new ImageData(new Uint8ClampedArray(d),w,h);for(let i=0;i<a.length;i++)only.data[i*4+3]=255-a[i];bx.putImageData(only,0,0);
-  const small=canvasOf(sw,sh),s=small.getContext('2d',{willReadFrequently:true});s.imageSmoothingQuality='high';s.drawImage(bg,0,0,sw,sh);
-  const sd=s.getImageData(0,0,sw,sh);for(let i=3;i<sd.data.length;i+=4)sd.data[i]=255;s.putImageData(sd,0,0);
-  bx.clearRect(0,0,w,h);bx.imageSmoothingQuality='high';bx.drawImage(small,0,0,w,h);
-  const b=bx.getImageData(0,0,w,h).data;for(let i=0;i<a.length;i++){const j=i*4,t=a[i]/255;for(let k=0;k<3;k++)d[j+k]=b[j+k]+(d[j+k]-b[j+k])*t}
-});
+// Fake depth: sharp where the subject stands, blurrier further back, a little soft in front
+function blurred(src,factor){
+  // shrink and grow in halves, which gives a smooth blur on every phone
+  const sizes=[[src.width,src.height]];let f=1,cur=src;
+  const scale=(img,w,h)=>{const t=canvasOf(w,h),tx=t.getContext('2d');tx.imageSmoothingQuality='high';tx.drawImage(img,0,0,w,h);return t};
+  while(f<factor){f=Math.min(factor,f*2);const size=[Math.max(2,Math.round(src.width/f)),Math.max(2,Math.round(src.height/f))];sizes.push(size);cur=scale(cur,...size)}
+  for(let i=sizes.length-2;i>=0;i--)cur=scale(cur,...sizes[i]);
+  return cur.getContext('2d').getImageData(0,0,src.width,src.height).data
+}
+$('bgblur').onclick=()=>{
+  if(!sel)return;const shape=selectedShape();if(!shape)return say('Nothing is selected');
+  const top=Math.max(0,shape.y0),base=Math.min(c.height,shape.y1),tall=base-top;
+  act('Depth blur added. To change it: Undo, select again, move the slider.',(d,a)=>{
+    const w=c.width,h=c.height,bg=canvasOf(w,h),only=new ImageData(new Uint8ClampedArray(d),w,h);
+    // leave the subject out, so its colours do not bleed into the background
+    for(let i=0;i<a.length;i++)only.data[i*4+3]=255-a[i];bg.getContext('2d').putImageData(only,0,0);
+    const max=Math.max(w,h)/2560*$('depth').value*5,levels=[d];
+    for(const part of [.3,.6,1])levels.push(blurred(bg,Math.max(1.5,max*part)));
+    const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
+    for(let y=0;y<h;y++){
+      // 0 = in focus, 3 = furthest away
+      const far=3*(y<base?smooth((base-tall*.06-y)/(tall*.55)):.6*smooth((y-base-tall*.03)/(tall*.35)));
+      const n=Math.min(2,far|0),m=far-n,A=levels[n],B=levels[n+1];
+      for(let u=0;u<w;u++){const i=y*w+u,j=i*4,keep=a[i]/255;if(keep===1)continue;
+        for(let k=0;k<3;k++){const soft=A[j+k]+(B[j+k]-A[j+k])*m;d[j+k]=soft+(d[j+k]-soft)*keep}}
+    }
+  })
+};
 $('remove').onclick=()=>{
   if(!idle()||!sel)return;const shape=selectedShape();if(!shape)return say('Nothing is selected');
   const prev=snapshot();clearSel();busy=true;say('Cleaning…');
