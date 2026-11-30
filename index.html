@@ -46,7 +46,7 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 <div data-panel="select">
   <div class="row"><button data-mode="brush" class="on">Brush</button><button data-mode="colour">Colour</button><button data-mode="object">Object</button><button id="erase">Erase</button><button id="ai">AI: off</button></div>
   <div class="slider"><span id="slabel">Brush size</span><input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size or selection tightness"></div>
-  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><input type="range" id="depth" min="1" max="10" value="5" style="width:90px;flex:none" aria-label="Blur strength"><button id="bgblur">Depth blur</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
+  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><button id="bgblur">Depth blur</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
 </div>
 <div data-panel="clone" hidden>
   <div class="row"><button id="source">Set source</button></div>
@@ -61,6 +61,10 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 <div data-panel="crop" hidden>
   <div class="row"><button data-ratio="0" class="on">Free</button><button data-ratio="1">1:1</button><button data-ratio="0.8">4:5</button><button data-ratio="0.5625">9:16</button><button id="applyCrop" class="primary">Crop</button><button id="rotate">Rotate</button><button id="flip">Flip</button></div>
 </div>
+<div id="blurbar" hidden>
+  <div class="slider"><span>Blur amount</span><input id="depth" type="range" min="0" max="20" value="6" aria-label="Blur amount"></div>
+  <div class="row"><button id="blurDone" class="primary">Done</button><button id="blurCancel">Cancel</button></div>
+</div>
 <div id="tabs" class="row"><button data-tab="select" class="on">Select</button><button data-tab="clone">Clone</button><button data-tab="adjust">Adjust</button><button data-tab="crop">Crop</button></div>
 <script>
 const $=id=>document.getElementById(id), all=q=>[...document.querySelectorAll(q)];
@@ -69,7 +73,7 @@ const say=t=>$('msg').textContent=t;
 const canvasOf=(w,h)=>{const e=document.createElement('canvas');e.width=w;e.height=h;return e};
 const pause=()=>new Promise(r=>setTimeout(r,60));
 let loaded=false,busy=false,original=null,name='photo',tab='select',mode='brush',erasing=false,comparing=false;
-let sel=null,found=null,undoList=[],redoList=[];
+let blurring=null,sel=null,found=null,undoList=[],redoList=[];
 
 // ---------- size, view and history ----------
 const view={z:1,x:0,y:0};
@@ -89,18 +93,18 @@ new ResizeObserver(()=>{if(loaded)fit()}).observe(main);
 $('zoom').onclick=()=>setView(view.z<2?2:view.z<4?4:1,view.x*2,view.y*2);
 function setImage(source,w,h){c.width=over.width=w;c.height=over.height=h;if(source instanceof ImageData)x.putImageData(source,0,0);else x.drawImage(source,0,0,w,h)}
 const snapshot=()=>x.getImageData(0,0,c.width,c.height);
-function buttons(){$('undo').disabled=!undoList.length&&!sel;$('redo').disabled=!redoList.length;$('save').disabled=!loaded}
+function buttons(){$('undo').disabled=!!blurring||(!undoList.length&&!sel);$('redo').disabled=!!blurring||!redoList.length;$('save').disabled=!loaded||!!blurring}
 function commit(prev){undoList.push(prev);if(undoList.length>4)undoList.shift();redoList=[];buttons()}
 function restore(from,to){
   if(!from.length)return;const now=snapshot(),next=from.pop();to.push(now);if(to.length>4)to.shift();
   const resized=next.width!==c.width||next.height!==c.height;setImage(next,next.width,next.height);cloneSource=null;cropBox=null;drawOver();if(resized){view.z=1;fit()}buttons()
 }
-const idle=()=>loaded&&!busy&&!comparing&&!pointer;
+const idle=()=>loaded&&!busy&&!comparing&&!pointer&&!blurring;
 $('undo').onclick=()=>{if(!idle())return;if(sel){clearSel();return say('Selection cleared')}restore(undoList,redoList)};
 $('redo').onclick=()=>{if(!idle())return;clearSel();restore(redoList,undoList)};
 
 $('file').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f||busy)return;
+  const f=e.target.files[0];e.target.value='';if(!f||busy)return;if(blurring)endBlur(false);
   const img=new Image();img.src=URL.createObjectURL(f);
   try{await img.decode()}catch{return say('Could not open that photo')}
   const k=Math.min(1,2560/Math.max(img.width,img.height));
@@ -111,7 +115,7 @@ $('file').onchange=async e=>{
 
 // press and hold to compare with the photo as opened
 let held=null;
-$('orig').onpointerdown=e=>{if(!idle())return;e.preventDefault();$('orig').setPointerCapture(e.pointerId);
+$('orig').onpointerdown=e=>{if(!loaded||busy||comparing||pointer)return;e.preventDefault();$('orig').setPointerCapture(e.pointerId);
   held=snapshot();comparing=true;setImage(original,original.width,original.height);over.hidden=true;fit();say('Original. Lift to go back.')};
 $('orig').onpointerup=$('orig').onpointercancel=()=>{if(!comparing)return;setImage(held,held.width,held.height);held=null;comparing=false;over.hidden=false;drawOver();fit();say('Showing your edit')};
 
@@ -246,10 +250,9 @@ function blurred(src,factor){
   for(let i=sizes.length-2;i>=0;i--)cur=scale(cur,...sizes[i]);
   return cur.getContext('2d').getImageData(0,0,src.width,src.height).data
 }
-$('bgblur').onclick=()=>{
-  if(!sel)return;const shape=selectedShape();if(!shape)return say('Nothing is selected');
-  const top=Math.max(0,shape.y0),base=Math.min(c.height,shape.y1),tall=base-top;
-  act('Depth blur added. To change it: Undo, select again, move the slider.',(d,a)=>{
+// The slider redraws from the unblurred photo each time, until Done or Cancel
+function depthBlur(d,a,top,base){
+    const tall=base-top;if(!+$('depth').value)return;
     const w=c.width,h=c.height,bg=canvasOf(w,h),only=new ImageData(new Uint8ClampedArray(d),w,h);
     // leave the subject out, so its colours do not bleed into the background
     for(let i=0;i<a.length;i++)only.data[i*4+3]=255-a[i];bg.getContext('2d').putImageData(only,0,0);
@@ -263,8 +266,24 @@ $('bgblur').onclick=()=>{
       for(let u=0;u<w;u++){const i=y*w+u,j=i*4,keep=a[i]/255;if(keep===1)continue;
         for(let k=0;k<3;k++){const soft=A[j+k]+(B[j+k]-A[j+k])*m;d[j+k]=soft+(d[j+k]-soft)*keep}}
     }
-  })
+}
+$('bgblur').onclick=()=>{
+  if(!idle()||!sel)return;const shape=selectedShape(),a=shape&&alphaMask();if(!a)return say('Nothing is selected');
+  blurring={prev:snapshot(),a,top:Math.max(0,shape.y0),base:Math.min(c.height,shape.y1),timer:0};
+  clearSel();document.querySelector('[data-panel=select]').hidden=true;$('tabs').hidden=true;$('blurbar').hidden=false;buttons();drawBlur()
 };
+function drawBlur(){
+  if(!blurring)return;const {prev,a,top,base}=blurring,img=new ImageData(new Uint8ClampedArray(prev.data),prev.width,prev.height);
+  depthBlur(img.data,a,top,base);x.putImageData(img,0,0);say('Move the slider, then Done')
+}
+$('depth').oninput=()=>{if(!blurring)return;say('Blurring…');clearTimeout(blurring.timer);blurring.timer=setTimeout(drawBlur,120)};
+function endBlur(keep){
+  if(!blurring||comparing)return;clearTimeout(blurring.timer);
+  if(keep)drawBlur();const {prev}=blurring;if(!keep)x.putImageData(prev,0,0);blurring=null;
+  if(keep)commit(prev);$('blurbar').hidden=true;document.querySelector('[data-panel=select]').hidden=false;$('tabs').hidden=false;buttons();say(keep?'Blur applied':'Blur cancelled')
+}
+$('blurDone').onclick=()=>endBlur(true);$('blurCancel').onclick=()=>endBlur(false);
+
 $('remove').onclick=()=>{
   if(!idle()||!sel)return;const shape=selectedShape();if(!shape)return say('Nothing is selected');
   const prev=snapshot();clearSel();busy=true;say('Cleaning…');
@@ -351,7 +370,7 @@ function cancel(){
 main.onpointerdown=e=>{
   if(!loaded||comparing)return;main.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(fingers.size===2){cancel();const t=two();pinch={d:t.d,z:view.z,px:(t.x-view.x)/view.z,py:(t.y-view.y)/view.z};return}
-  if(fingers.size>1||busy||pointer||pinch||tab==='adjust')return;
+  if(fingers.size>1||busy||blurring||pointer||pinch||tab==='adjust')return;
   const p=pos(e);pointer={id:e.pointerId,points:[p],kind:'tap'};
   if(tab==='crop'){pointer.kind='crop';pointer.box=cropBox&&[...cropBox];return}
   if(tab==='clone'){
