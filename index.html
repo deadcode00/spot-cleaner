@@ -55,32 +55,43 @@ c.onpointerup=e=>{
   busy=true;say('Fixing…');
   setTimeout(async()=>{
     let ok,note='';
-    if(useAI){try{ok=await aiHeal(pts,r)}catch(e){x.putImageData(before,0,0);note='AI failed, used basic. ';ok=heal(pts,r)}}
+    if(mode!=='basic'&&session){try{ok=await aiHeal(pts,r)}catch(e){x.putImageData(before,0,0);note='AI failed, used basic. ';ok=heal(pts,r)}}
     else ok=heal(pts,r);
     if(ok){history.push(before);if(history.length>5)history.shift();$('undo').disabled=false;say(note+'Done. Undo if it looks wrong.')}
     else say('Area too large. Paint a smaller part.');
     busy=false
   },30)
 };
-// MI-GAN test: model and runtime load on first use, then stay in memory
-const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-const MODEL='https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx';
-let session=null,useAI=false,loading=false;
-async function loadAI(){
-  if(!window.ort)await new Promise((ok,no)=>{const t=document.createElement('script');t.src=ORT+'ort.min.js';t.onload=ok;t.onerror=()=>{t.remove();no(new Error('runtime did not load'))};document.head.append(t)});
+// Two optional AI models; only one is kept in memory at a time
+const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
+const MODELS={
+  migan:{label:'MI-GAN',mb:28,url:'https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx'},
+  lama:{label:'LaMa',mb:37,url:'https://huggingface.co/othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx'}};
+const ORDER=['basic','migan','lama'];
+let session=null,mode='basic',loading=false;
+async function loadAI(key){
+  if(!window.ort)await new Promise((ok,no)=>{const t=document.createElement('script');t.src=ORT+'ort.webgpu.min.js';t.onload=ok;t.onerror=()=>{t.remove();no(new Error('runtime did not load'))};document.head.append(t)});
   ort.env.wasm.wasmPaths=ORT;ort.env.wasm.numThreads=1;
-  let store=null,res=null;
-  try{store=await caches.open('migan');res=await store.match(MODEL)}catch{}
-  if(!res){say('Downloading model (about 28 MB)…');res=await fetch(MODEL);if(!res.ok)throw new Error('download failed');try{await store.put(MODEL,res.clone())}catch{}}
-  say('Starting model…');
-  session=await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()),{executionProviders:['wasm']});
+  const m=MODELS[key];let store=null,res=null;
+  try{store=await caches.open('migan');res=await store.match(m.url)}catch{}
+  if(!res){say('Downloading '+m.label+' (about '+m.mb+' MB)…');res=await fetch(m.url);if(!res.ok)throw new Error('download failed');try{await store.put(m.url,res.clone())}catch{}}
+  say('Starting '+m.label+'…');
+  const data=new Uint8Array(await res.arrayBuffer());
+  // LaMa runs on the graphics chip when available; its weights need this session option
+  const opts=key==='lama'?{executionProviders:navigator.gpu?['webgpu','wasm']:['wasm'],extra:{session:{disable_quant_qdq:'1'}}}:{executionProviders:['wasm']};
+  session=await ort.InferenceSession.create(data,opts);
 }
 $('ai').onclick=async()=>{
   if(loading||busy)return;
-  if(useAI){useAI=false;$('ai').textContent='AI: off';return say('Using the basic method')}
+  const next=ORDER[(ORDER.indexOf(mode)+1)%ORDER.length];
   loading=true;$('ai').textContent='Loading…';
-  try{if(!session)await loadAI();useAI=true;say('AI ready. Paint over a spot.')}catch(e){say('AI failed: '+e.message)}
-  $('ai').textContent=useAI?'AI: on':'AI: off';loading=false
+  try{
+    if(session){const old=session;session=null;await old.release?.()}
+    mode='basic';
+    if(next!=='basic'){await loadAI(next);mode=next;say(MODELS[next].label+' ready. Paint over a spot.')}
+    else say('Using the basic method');
+  }catch(e){mode=next;say(MODELS[next].label+' failed: '+e.message+'. Tap again to move on.')}
+  $('ai').textContent=mode==='basic'?'AI: off':'AI: '+MODELS[mode].label;loading=false
 };
 async function aiHeal(pts,r){
   const S=512,xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
@@ -92,9 +103,11 @@ async function aiHeal(pts,r){
   const [m,mx]=make(W,H);mx.lineCap='round';mx.lineWidth=r*2;mx.beginPath();mx.moveTo(pts[0][0]-X,pts[0][1]-Y);for(const p of pts)mx.lineTo(p[0]-X,p[1]-Y);mx.lineTo(pts.at(-1)[0]-X+.01,pts.at(-1)[1]-Y);mx.stroke();
   const [,a]=make(S,S);a.drawImage(c,X,Y,W,H,0,0,S,S);const inD=a.getImageData(0,0,S,S).data;
   const [,b]=make(S,S);b.drawImage(m,0,0,S,S);const mkD=b.getImageData(0,0,S,S).data;
-  const image=new Uint8Array(3*S*S),mask=new Uint8Array(S*S);
-  for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)image[k*S*S+i]=inD[i*4+k];mask[i]=mkD[i*4+3]>0?0:255} // 0 = remove, 255 = keep
-  const out=await session.run({[session.inputNames[0]]:new ort.Tensor('uint8',image,[1,3,S,S]),[session.inputNames[1]]:new ort.Tensor('uint8',mask,[1,1,S,S])});
+  // MI-GAN: bytes, mask 0 = remove. LaMa: floats 0-1, mask 1 = remove.
+  const lama=mode==='lama',Type=lama?Float32Array:Uint8Array,type=lama?'float32':'uint8';
+  const image=new Type(3*S*S),mask=new Type(S*S);
+  for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)image[k*S*S+i]=lama?inD[i*4+k]/255:inD[i*4+k];const hole=mkD[i*4+3]>0;mask[i]=lama?(hole?1:0):(hole?0:255)}
+  const out=await session.run({[session.inputNames[0]]:new ort.Tensor(type,image,[1,3,S,S]),[session.inputNames[1]]:new ort.Tensor(type,mask,[1,1,S,S])});
   const o=out[session.outputNames[0]].data,[oc,ox]=make(S,S),res=ox.createImageData(S,S);
   for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)res.data[i*4+k]=o[k*S*S+i];res.data[i*4+3]=255}
   ox.putImageData(res,0,0);
