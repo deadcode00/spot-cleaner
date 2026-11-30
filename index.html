@@ -63,7 +63,16 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
   <div class="row"><button data-ratio="0" class="on">Free</button><button data-ratio="1">1:1</button><button data-ratio="0.8">4:5</button><button data-ratio="0.5625">9:16</button><button id="applyCrop" class="primary">Crop</button><button id="rotate">Rotate</button><button id="flip">Flip</button></div>
 </div>
 <div id="blurbar" hidden>
-  <div class="slider"><span>Blur amount</span><input id="depth" type="range" min="0" max="20" value="6" aria-label="Blur amount"></div>
+  <div data-live="blur">
+    <div class="slider"><span>Blur amount</span><input id="depth" type="range" min="0" max="20" value="6" aria-label="Blur amount"></div>
+    <div class="slider"><span>Focus at</span><input id="focus" type="range" min="0" max="100" value="80" aria-label="Focus position, top to bottom"></div>
+    <div class="slider"><span>Sharp area</span><input id="band" type="range" min="0" max="100" value="10" aria-label="Size of the sharp area"></div>
+  </div>
+  <div data-live="recolour">
+    <div class="slider"><span>Colour</span><input type="color" id="colour2" aria-label="New colour"></div>
+    <div class="slider"><span>Strength</span><input id="strength" type="range" min="0" max="100" value="100" aria-label="Recolour strength"></div>
+    <div class="slider"><span>Lightness</span><input id="light" type="range" min="0" max="100" value="40" aria-label="How far to take the new colour's lightness"></div>
+  </div>
   <div class="row"><button id="blurDone" class="primary">Done</button><button id="blurCancel">Cancel</button></div>
 </div>
 <div id="tabs" class="row"><button data-tab="select" class="on">Select</button><button data-tab="clone">Clone</button><button data-tab="adjust">Adjust</button><button data-tab="crop">Crop</button></div>
@@ -236,13 +245,6 @@ function act(done,fn){
   setTimeout(()=>{const prev=snapshot(),img=snapshot();fn(img.data,a);x.putImageData(img,0,0);commit(prev);clearSel();busy=false;say(done)},30)
 }
 const rgb=()=>[1,3,5].map(i=>parseInt($('colour').value.slice(i,i+2),16));
-$('recolour').onclick=()=>act('Recoloured',(d,a)=>{
-  const [R,G,B]=rgb(),luma=i=>.3*d[i]+.59*d[i+1]+.11*d[i+2];let sum=0,n=0;
-  for(let i=0;i<a.length;i++)if(a[i]>128){sum+=luma(i*4);n++}
-  // keep the shading: each pixel stays as much lighter or darker than average as before
-  const mean=sum/(n||1);
-  for(let i=0;i<a.length;i++){if(!a[i])continue;const j=i*4,t=a[i]/255,shade=luma(j)-mean;[R,G,B].forEach((v,k)=>d[j+k]+=(v+shade-d[j+k])*t)}
-});
 $('cutout').onclick=()=>act('Cut out. Save keeps it transparent.',(d,a)=>{for(let i=0;i<a.length;i++)d[i*4+3]=d[i*4+3]*a[i]/255});
 $('bgfill').onclick=()=>act('Background colour changed',(d,a)=>{const col=rgb();for(let i=0;i<a.length;i++){const j=i*4,t=a[i]/255*d[j+3]/255;for(let k=0;k<3;k++)d[j+k]=col[k]+(d[j+k]-col[k])*t;d[j+3]=255}});
 // Fake depth: sharp where the subject stands, blurrier further back, a little soft in front
@@ -254,9 +256,11 @@ function blurred(src,factor){
   for(let i=sizes.length-2;i>=0;i--)cur=scale(cur,...sizes[i]);
   return cur.getContext('2d').getImageData(0,0,src.width,src.height).data
 }
-// The slider redraws from the unblurred photo each time, until Done or Cancel
+// Live tools: sliders redraw from the untouched photo until Done or Cancel
+function sharpBand(){const y=$('focus').value/100*c.height,half=Math.max(c.height*.02,$('band').value/100*c.height/2);return [y-half,y+half]}
 function depthBlur(d,a,top,base){
     const tall=base-top;if(!+$('depth').value)return;
+    const [from,to]=sharpBand();
     const w=c.width,h=c.height,bg=canvasOf(w,h),only=new ImageData(new Uint8ClampedArray(d),w,h);
     // leave the subject out, so its colours do not bleed into the background
     for(let i=0;i<a.length;i++)only.data[i*4+3]=255-a[i];bg.getContext('2d').putImageData(only,0,0);
@@ -265,26 +269,60 @@ function depthBlur(d,a,top,base){
     const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
     for(let y=0;y<h;y++){
       // 0 = in focus, 3 = furthest away
-      const far=3*(y<base?smooth((base-tall*.06-y)/(tall*.55)):.6*smooth((y-base-tall*.03)/(tall*.35)));
+      const far=3*(y<from?smooth((from-y)/(tall*.55)):y>to?.6*smooth((y-to)/(tall*.35)):0);
       const n=Math.min(2,far|0),m=far-n,A=levels[n],B=levels[n+1];
       for(let u=0;u<w;u++){const i=y*w+u,j=i*4,keep=a[i]/255;if(keep===1)continue;
         for(let k=0;k<3;k++){const soft=A[j+k]+(B[j+k]-A[j+k])*m;d[j+k]=soft+(d[j+k]-soft)*keep}}
     }
 }
-$('bgblur').onclick=()=>{
-  if(!idle()||!sel)return;const shape=selectedShape(),a=shape&&alphaMask();if(!a)return say('Nothing is selected');
-  blurring={prev:snapshot(),a,top:Math.max(0,shape.y0),base:Math.min(c.height,shape.y1),timer:0};
-  clearSel();document.querySelector('[data-panel=select]').hidden=true;$('tabs').hidden=true;$('blurbar').hidden=false;buttons();drawBlur()
-};
-function drawBlur(){
-  if(!blurring)return;const {prev,a,top,base}=blurring,img=new ImageData(new Uint8ClampedArray(prev.data),prev.width,prev.height);
-  depthBlur(img.data,a,top,base);x.putImageData(img,0,0);say('Move the slider, then Done')
+// New hue with the old light and shade: shadows darken it, highlights fade it towards white
+function recolour(d,a){
+  const target=[1,3,5].map(i=>parseInt($('colour2').value.slice(i,i+2),16)),luma=(R,G,B)=>.3*R+.59*G+.11*B,T=luma(...target);
+  const strength=$('strength').value/100,take=$('light').value/100;let sum=0,n=0;const avg=[0,0,0];
+  for(let i=0;i<a.length;i++)if(a[i]>128){const j=i*4,Y=luma(d[j],d[j+1],d[j+2]);sum+=Y;n++;for(let k=0;k<3;k++)avg[k]+=d[j+k]-Y}
+  const mean=Math.max(1,Math.min(254,sum/(n||1))),next=Math.max(1,Math.min(254,mean+(T-mean)*take));
+  for(let k=0;k<3;k++)avg[k]/=n||1;
+  const chroma=target.map(v=>v-T);
+  for(let i=0;i<a.length;i++){
+    if(!a[i])continue;const j=i*4,Y=luma(d[j],d[j+1],d[j+2]);
+    const L=Y<=mean?Y*next/mean:next+(Y-mean)*(255-next)/(255-mean);
+    let sat=L<=next?.35+.65*L/next:(255-L)/(255-next);
+    // never push a channel past black or white, which would flatten the shading
+    for(const v of chroma)if(v){const room=(v>0?255-L:L)/Math.abs(v);if(room<sat)sat=room}
+    const t=a[i]/255*strength;
+    // keep some of the original colour variation, so texture does not turn flat
+    for(let k=0;k<3;k++){const old=d[j+k],v=L+chroma[k]*Math.max(0,sat)+(old-Y-avg[k])*.35;d[j+k]=old+(v-old)*t}
+  }
 }
-$('depth').oninput=()=>{if(!blurring)return;say('Blurring…');clearTimeout(blurring.timer);blurring.timer=setTimeout(drawBlur,120)};
+function startLive(kind){
+  if(!idle()||!sel)return;const shape=selectedShape(),a=shape&&alphaMask();if(!a)return say('Nothing is selected');
+  blurring={kind,prev:snapshot(),a,top:Math.max(0,shape.y0),base:Math.min(c.height,shape.y1),timer:0};
+  if(kind==='blur'){$('focus').value=Math.round(Math.max(0,blurring.base-(blurring.base-blurring.top)*.03)/c.height*100)}
+  else $('colour2').value=$('colour').value;
+  clearSel();all('[data-live]').forEach(e=>e.hidden=e.dataset.live!==kind);
+  document.querySelector('[data-panel=select]').hidden=true;$('tabs').hidden=true;$('blurbar').hidden=false;buttons();drawLive()
+}
+$('bgblur').onclick=()=>startLive('blur');$('recolour').onclick=()=>startLive('recolour');
+function drawLive(){
+  if(!blurring)return;const {kind,prev,a,top,base}=blurring,img=new ImageData(new Uint8ClampedArray(prev.data),prev.width,prev.height);
+  kind==='blur'?depthBlur(img.data,a,top,base):recolour(img.data,a);x.putImageData(img,0,0);say('Adjust the sliders, then Done')
+}
+function later(){if(!blurring)return;say('Updating…');clearTimeout(blurring.timer);blurring.timer=setTimeout(drawLive,120)}
+// dashed lines show which part stays sharp while the focus sliders move
+let guideTimer=0;
+function guides(){
+  ox.clearRect(0,0,over.width,over.height);const px=c.width/(stage.offsetWidth||c.width)/view.z;
+  ox.save();ox.lineWidth=2*px;ox.setLineDash([8*px,6*px]);
+  for(const y of sharpBand()){ox.strokeStyle='#000';ox.lineDashOffset=7*px;ox.beginPath();ox.moveTo(0,y);ox.lineTo(c.width,y);ox.stroke();ox.strokeStyle='#fff';ox.lineDashOffset=0;ox.stroke()}
+  ox.restore();clearTimeout(guideTimer);guideTimer=setTimeout(()=>ox.clearRect(0,0,over.width,over.height),1400)
+}
+$('depth').oninput=$('strength').oninput=$('light').oninput=$('colour2').oninput=later;
+$('focus').oninput=$('band').oninput=()=>{if(blurring){guides();later()}};
 function endBlur(keep){
   if(!blurring||comparing)return;clearTimeout(blurring.timer);
-  if(keep)drawBlur();const {prev}=blurring;if(!keep)x.putImageData(prev,0,0);blurring=null;
-  if(keep)commit(prev);$('blurbar').hidden=true;document.querySelector('[data-panel=select]').hidden=false;$('tabs').hidden=false;buttons();say(keep?'Blur applied':'Blur cancelled')
+  if(keep)drawLive();const {prev,kind}=blurring;if(!keep)x.putImageData(prev,0,0);else if(kind==='recolour')$('colour').value=$('colour2').value;
+  blurring=null;if(keep)commit(prev);ox.clearRect(0,0,over.width,over.height);
+  $('blurbar').hidden=true;document.querySelector('[data-panel=select]').hidden=false;$('tabs').hidden=false;buttons();say(keep?'Applied':'Cancelled')
 }
 $('blurDone').onclick=()=>endBlur(true);$('blurCancel').onclick=()=>endBlur(false);
 
