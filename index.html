@@ -31,23 +31,57 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;pointer-events:none;text-align:center;padding:30px}
 #msg{font-size:12px;text-align:center;padding:3px 8px;color:#aaa;min-height:22px}
 #loupe{position:fixed;width:140px;height:140px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 12px #000a;pointer-events:none;z-index:5;background:#000}
+
+body{background:#111}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#top{display:flex;align-items:center;gap:2px;padding:4px 8px;flex-shrink:0}
+.grow{flex:1}
+.icon{min-width:44px;min-height:44px;padding:0;background:none!important;color:#eee;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:12px;font-size:13px}
+.icon:active{background:#333!important}
+label#empty{pointer-events:auto;flex-direction:column;gap:8px;z-index:2;color:#ddd}
+#empty svg{width:56px;height:56px;color:#4c8dff}
+#empty small{color:#888}
+#msg{background:#111}
+#home{display:flex;justify-content:center;padding:6px 8px 10px;border-top:1px solid #262628}
+#toolsBtn,#sheet button{flex-direction:column;gap:4px;background:none;font-size:12px}
+#toolsBtn{min-width:110px;color:#4c8dff}
+#sheet{background:#1c1c1f;border-radius:18px 18px 0 0;padding:12px 8px 4px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#sheet button{min-height:70px;padding:6px 0;background:#252529}
+#editor{background:#1c1c1f;border-radius:18px 18px 0 0;padding-top:6px;flex-shrink:0}
+#toolhead{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 4px;border-top:1px solid #2c2c30}
+#toolhead #toolOk{color:#4c8dff}
+body:has(#blurbar:not([hidden])) #toolhead{display:none}
+#blurbar{padding-bottom:6px}
+.slider{min-height:34px}
+#actions{justify-content:center}
+#actions>*{display:none}
+#actions #clear{display:inline-flex}
+body[data-active=heal] #remove,body[data-active=recolour] #recolour,body[data-active=cutout] #cutout,body[data-active=blur] #bgblur,body[data-active=fill] #bgfill,body[data-active=fill] #colour{display:inline-flex}
+body:not([data-active=heal]) #ai{display:none}
+#applyAdjust,#applyCrop{display:none}
 </style>
 </head>
 <body>
-<div id="top" class="row">
-  <label class="btn primary">Open<input id="file" type="file" accept="image/*" hidden></label>
-  <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
-  <button id="orig">Original</button><button id="zoom">1×</button><button id="save" disabled>Save</button>
+<div id="top">
+  <label class="icon" aria-label="Open photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg><input id="file" type="file" accept="image/*" hidden></label>
+  <span class="grow"></span>
+  <button class="icon" id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/></svg></button><button class="icon" id="redo" aria-label="Redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 7 5 5-5 5m5-5H10a6 6 0 0 0-6 6"/></svg></button>
+  <button class="icon" id="orig" aria-label="Hold to see original"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button id="zoom" class="icon">1×</button>
+  <button class="icon" id="save" aria-label="Save" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg></button>
 </div>
-<main><div id="stage"><canvas id="c" width="1" height="1"></canvas><canvas id="over" width="1" height="1"></canvas></div><div id="empty">Tap Open to choose a photo</div></main>
+<main><div id="stage"><canvas id="c" width="1" height="1"></canvas><canvas id="over" width="1" height="1"></canvas></div><label id="empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/></svg><b>Open a photo</b><small>Tap here to start</small><input id="file2" type="file" accept="image/*" hidden></label></main>
 <canvas id="loupe" width="280" height="280" hidden></canvas>
 <div id="msg"></div>
 
+<div id="sheet" hidden><div class="grid"><button data-tool="heal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><path d="M10 10h.01M14 14h.01M12 12h.01"/></svg><span>Remove</span></button><button data-tool="recolour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3s7 7 7 11a7 7 0 0 1-14 0c0-4 7-11 7-11z"/></svg><span>Recolour</span></button><button data-tool="cutout"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M8 15 18 4M16 15 6 4"/></svg><span>Cut out</span></button><button data-tool="blur"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="2 3"/></svg><span>Depth blur</span></button><button data-tool="fill"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M7 21c0-7 10-7 10 0"/></svg><span>BG colour</span></button><button data-tool="clone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 8h4v4H6v-4h4zM5 20h14"/></svg><span>Clone</span></button><button data-tool="adjust"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Adjust</span></button><button data-tool="crop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v15h15M2 7h15v15"/></svg><span>Crop</span></button></div></div>
+<div id="home"><button id="toolsBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h2m4 0h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Tools</span></button></div>
+<div id="editor" hidden>
 <div data-panel="select">
   <div class="row"><button data-mode="brush" class="on">Brush</button><button data-mode="colour">Colour</button><button data-mode="object">Object</button><button id="erase">Erase</button><button id="ai">AI: off</button></div>
   <div class="slider"><span id="slabel">Brush size</span><input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size or selection tightness"></div>
   <div class="slider" id="rangerow" hidden><span>Colour range</span><input id="range" type="range" min="4" max="160" value="44" aria-label="Colour range"></div>
-  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Recolour</button><button id="cutout">Cut out</button><button id="bgblur">Depth blur</button><button id="bgfill">Colour BG</button><button id="clear">Deselect</button></div>
+  <div class="row" id="actions" hidden><button id="remove" class="primary">Clean</button><input type="color" id="colour" value="#2f6fed" aria-label="Recolour with"><button id="recolour">Choose new colour</button><button id="cutout">Cut out selection</button><button id="bgblur">Set up blur</button><button id="bgfill">Fill background</button><button id="clear">Deselect</button></div>
 </div>
 <div data-panel="clone" hidden>
   <div class="row"><button id="source">Set source</button></div>
@@ -75,7 +109,9 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
   </div>
   <div class="row"><button id="blurDone" class="primary">Done</button><button id="blurCancel">Cancel</button></div>
 </div>
-<div id="tabs" class="row"><button data-tab="select" class="on">Select</button><button data-tab="clone">Clone</button><button data-tab="adjust">Adjust</button><button data-tab="crop">Crop</button></div>
+<div id="toolhead"><button class="icon" id="toolCancel" aria-label="Discard changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><b id="toolName"></b><button class="icon" id="toolOk" aria-label="Keep changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 6 6L20 7"/></svg></button></div>
+</div>
+<div id="tabs" class="row" style="display:none"><button data-tab="select" class="on">Select</button><button data-tab="clone">Clone</button><button data-tab="adjust">Adjust</button><button data-tab="crop">Crop</button></div>
 <script>
 const $=id=>document.getElementById(id), all=q=>[...document.querySelectorAll(q)];
 const c=$('c'), x=c.getContext('2d',{willReadFrequently:true}), over=$('over'), ox=over.getContext('2d'), main=document.querySelector('main'), stage=$('stage');
@@ -83,7 +119,7 @@ const say=t=>$('msg').textContent=t;
 const canvasOf=(w,h)=>{const e=document.createElement('canvas');e.width=w;e.height=h;return e};
 const pause=()=>new Promise(r=>setTimeout(r,60));
 let loaded=false,busy=false,original=null,name='photo',tab='select',mode='brush',erasing=false,comparing=false;
-let blurring=null,sel=null,found=null,undoList=[],redoList=[];
+let tool=null,blurring=null,sel=null,found=null,undoList=[],redoList=[];
 
 // ---------- size, view and history ----------
 const view={z:1,x:0,y:0};
@@ -113,14 +149,14 @@ const idle=()=>loaded&&!busy&&!comparing&&!pointer&&!blurring;
 $('undo').onclick=()=>{if(!idle())return;if(sel){clearSel();return say('Selection cleared')}restore(undoList,redoList)};
 $('redo').onclick=()=>{if(!idle())return;clearSel();restore(redoList,undoList)};
 
-$('file').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f||busy)return;if(blurring)endBlur(false);
+$('file').onchange=$('file2').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f||busy)return;if(blurring)endBlur(false);if(tool)closeTool();
   const img=new Image();img.src=URL.createObjectURL(f);
   try{await img.decode()}catch{return say('Could not open that photo')}
   const k=Math.min(1,2560/Math.max(img.width,img.height));
   clearSel();setImage(img,Math.round(img.width*k),Math.round(img.height*k));URL.revokeObjectURL(img.src);
   original=snapshot();undoList=[];redoList=[];cloneSource=null;cropBox=null;loaded=true;name=f.name.replace(/\.[^.]+$/,'');
-  $('empty').hidden=true;view.z=1;fit();buttons();drawOver();resetAdjust();say('Paint, or tap, then choose what to do')
+  $('empty').hidden=true;$('toolsBtn').disabled=false;view.z=1;fit();buttons();drawOver();resetAdjust();screen('home');say('Tap Tools to start editing')
 };
 
 // press and hold to compare with the photo as opened
@@ -412,7 +448,7 @@ function cancel(){
 main.onpointerdown=e=>{
   if(!loaded||comparing)return;main.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(fingers.size===2){cancel();const t=two();pinch={d:t.d,z:view.z,px:(t.x-view.x)/view.z,py:(t.y-view.y)/view.z};return}
-  if(fingers.size>1||busy||blurring||pointer||pinch||tab==='adjust')return;
+  if(fingers.size>1||busy||blurring||pointer||pinch||tab==='adjust'||!tool)return;
   const p=pos(e);pointer={id:e.pointerId,points:[p],kind:'tap'};
   if(tab==='crop'){pointer.kind='crop';pointer.box=cropBox&&[...cropBox];return}
   if(tab==='clone'){
@@ -462,6 +498,34 @@ $('save').onclick=()=>{
     }
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);say('Saved')
   },'image/png')
+};
+
+// ---------- tools menu: pick a tool, edit, then keep or discard ----------
+const NAMES={heal:'Remove',recolour:'Recolour',cutout:'Cut out',blur:'Depth blur',fill:'Background colour',clone:'Clone',adjust:'Adjust',crop:'Crop'};
+const FIRST={heal:'Paint over what to remove',recolour:'Select the area to recolour',cutout:'Select what you want to keep',blur:'Select the subject to keep sharp',fill:'Select what you want to keep',clone:'Set a source, then paint',adjust:'Move the sliders',crop:'Pick a shape or draw a box'};
+function screen(name){
+  $('home').hidden=name!=='home';$('sheet').hidden=name!=='sheet';$('editor').hidden=name!=='tool';
+}
+$('toolsBtn').onclick=()=>{if(!idle())return;const show=$('sheet').hidden;$('sheet').hidden=!show;say(show?'Choose a tool':'')};
+function openTool(key){
+  if(!idle())return;
+  document.querySelector('[data-tab='+(['clone','adjust','crop'].includes(key)?key:'select')+']').click();
+  tool={key,start:snapshot(),undo:[...undoList],redo:[...redoList]};document.body.dataset.active=key;$('toolName').textContent=NAMES[key];screen('tool');say(FIRST[key])
+}
+function closeTool(){
+  tool=null;delete document.body.dataset.active;document.querySelector('[data-tab=select]').click();clearSel();screen('home');buttons();say('')
+}
+all('[data-tool]').forEach(b=>b.onclick=()=>openTool(b.dataset.tool));
+$('toolCancel').onclick=()=>{
+  if(!idle()||!tool)return;const {start,undo,redo}=tool,resized=start.width!==c.width||start.height!==c.height;
+  setImage(start,start.width,start.height);undoList=undo;redoList=redo;cloneSource=null;if(resized){view.z=1;fit()}closeTool()
+};
+$('toolOk').onclick=()=>{
+  if(!idle()||!tool)return;
+  const {b,k,s}=values();
+  if(tool.key==='adjust'&&(b!==1||k!==1||s))$('applyAdjust').click();
+  if(tool.key==='crop'&&cropBox&&cropBox[2]>=10&&cropBox[3]>=10)$('applyCrop').click();
+  const wait=()=>busy?setTimeout(wait,60):closeTool();wait()
 };
 
 // ---------- removal ----------
