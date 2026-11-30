@@ -27,7 +27,7 @@ canvas{max-width:100%;max-height:100%;touch-action:none;user-select:none;-webkit
 <main><canvas id="c" width="1" height="1"></canvas></main>
 <canvas id="loupe" width="300" height="300" hidden></canvas>
 <div id="msg">Open a photo, then paint over a spot. Then tap Clean. A magnifier shows where you are.</div>
-<nav><button id="remove" class="primary" hidden>Clean</button>Brush <input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size"></nav>
+<nav><button id="remove" class="primary" hidden>Clean</button><button id="erase" hidden>Erase: off</button><span id="slabel">Brush</span> <input id="size" type="range" min="1" max="10" value="3" aria-label="Brush size"></nav>
 <script>
 const $=id=>document.getElementById(id), c=$('c'), x=c.getContext('2d',{willReadFrequently:true});
 const say=t=>$('msg').textContent=t;
@@ -40,7 +40,7 @@ $('file').onchange=async e=>{
   const k=Math.min(1,2560/Math.max(img.width,img.height));
   c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
   x.drawImage(img,0,0,c.width,c.height);original=x.getImageData(0,0,c.width,c.height);points=null;current=null;clearTimeout(hold);URL.revokeObjectURL(img.src);
-  sel=null;$('remove').hidden=true;setView(1,0,0);history=[];name=f.name.replace(/\.[^.]+$/,'');$('undo').disabled=true;$('save').disabled=false;
+  clearSel();setView(1,0,0);history=[];name=f.name.replace(/\.[^.]+$/,'');$('undo').disabled=true;$('save').disabled=false;
   say('Paint over a small spot')
 };
 const pos=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
@@ -55,7 +55,7 @@ function loupe(e){
   g.fillStyle='#000';g.fillRect(0,0,300,300);g.imageSmoothingEnabled=false;
   g.drawImage(c,px-span/2,py-span/2,span,span,0,0,300,300);
   const ring=(color,width)=>{g.strokeStyle=color;g.lineWidth=width;g.beginPath();
-    if(!picking)g.arc(150,150,radius()*k,0,7);
+    if(!picking||erasing)g.arc(150,150,radius()*k,0,7);
     g.moveTo(130,150);g.lineTo(170,150);g.moveTo(150,130);g.lineTo(150,170);g.stroke()};
   ring('#000',5);ring('#fff',2)
 }
@@ -76,11 +76,11 @@ const ready=()=>!$('save').disabled;
 c.onpointerdown=e=>{if(!ready())return;c.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(fingers.size===2){cancelStroke();const t=two();pinch={d:t.d,z:view.z,px:(t.x-view.x)/view.z,py:(t.y-view.y)/view.z};return}
   if(fingers.size>1||busy||points||current||pinch)return;finger=e.pointerId;
-  before=x.getImageData(0,0,c.width,c.height);points=[pos(e)];start=[e.clientX,e.clientY];if(!picking)stroke(points[0],points[0]);
+  before=x.getImageData(0,0,c.width,c.height);points=[pos(e)];start=[e.clientX,e.clientY];if(!picking||erasing)stroke(points[0],points[0]);
   loupe(e)};
 c.onpointermove=e=>{if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(pinch){if(fingers.size<2)return;const t=two(),z=Math.max(1,Math.min(8,pinch.z*t.d/pinch.d));return setView(z,t.x-pinch.px*z,t.y-pinch.py*z)}
-  if(!points||e.pointerId!==finger)return;const p=pos(e);if(!picking)stroke(points.at(-1),p);points.push(p);loupe(e)};
+  if(!points||e.pointerId!==finger)return;const p=pos(e);if(!picking||erasing)stroke(points.at(-1),p);points.push(p);loupe(e)};
 function lift(e){fingers.delete(e.pointerId);if(pinch){if(!fingers.size)pinch=null;return true}return false}
 function release(e){if(e.pointerId!==finger)return false;finger=null;noLoupe();return true}
 // Press and hold the button to compare with the original
@@ -93,20 +93,47 @@ c.oncontextmenu=e=>e.preventDefault();
 c.onpointerup=e=>{
   if(lift(e))return;
   if(!release(e)||!points)return;const pts=points,r=radius();points=null;x.putImageData(before,0,0);
-  if(picking)return pick(pts.at(-1));
-  addStroke(strokeShape(pts,r))
+  if(picking&&!erasing)return pick(pts.at(-1));
+  paintMask(strokeShape(pts,r),erasing)
 };
-// Painted strokes only mark the area; several can be added before tapping Clean
-function addStroke(next){
-  if(!sel)sel={base:x.getImageData(0,0,c.width,c.height),strokes:[]};
-  sel.strokes.push(next);const list=sel.strokes;
-  sel.shape={r:Math.max(...list.map(q=>q.r)),x0:Math.min(...list.map(q=>q.x0)),y0:Math.min(...list.map(q=>q.y0)),x1:Math.max(...list.map(q=>q.x1)),y1:Math.max(...list.map(q=>q.y1)),
-    draw(m,X,Y,grow){for(const q of list)q.draw(m,X,Y,grow)}};
-  const t=document.createElement('canvas');t.width=c.width;t.height=c.height;const tx=t.getContext('2d');
-  sel.shape.draw(tx,0,0,0);tx.globalCompositeOperation='source-in';tx.fillStyle='rgb(255,60,90)';tx.fillRect(0,0,t.width,t.height);
-  x.putImageData(sel.base,0,0);x.save();x.globalAlpha=.5;x.drawImage(t,0,0);x.restore();
-  $('remove').hidden=false;say('Tap Clean to remove the red area')
+// The selection is a mask: painting and tapping add to it, Erase takes away
+let erasing=false,found=null;
+const canvasOf=(w,h)=>{const e=document.createElement('canvas');e.width=w;e.height=h;return e};
+function newSel(margin){sel={base:x.getImageData(0,0,c.width,c.height),mask:canvasOf(c.width,c.height),margin}}
+function render(){
+  x.putImageData(sel.base,0,0);const t=canvasOf(c.width,c.height),tx=t.getContext('2d');
+  tx.drawImage(sel.mask,0,0);tx.globalCompositeOperation='source-in';tx.fillStyle='rgb(255,60,90)';tx.fillRect(0,0,t.width,t.height);
+  x.save();x.globalAlpha=.5;x.drawImage(t,0,0);x.restore();$('remove').hidden=false;$('erase').hidden=false
 }
+function paintMask(stroke,erase){
+  if(!sel){if(erase)return;newSel(0)}
+  const m=sel.mask.getContext('2d');m.save();m.globalCompositeOperation=erase?'destination-out':'source-over';stroke.draw(m,0,0,0);m.restore();
+  render();say(erase?'Erased. Turn Erase off to add again.':'Tap Clean to remove the red area')
+}
+// bounding box of the mask, found on a small copy to save memory
+function selectedShape(){
+  const k=Math.min(1,800/Math.max(c.width,c.height)),w=Math.ceil(c.width*k),h=Math.ceil(c.height*k),t=canvasOf(w,h),tx=t.getContext('2d',{willReadFrequently:true});
+  tx.drawImage(sel.mask,0,0,w,h);const d=tx.getImageData(0,0,w,h).data;let x0=w,y0=h,x1=-1,y1=-1;
+  for(let i=0;i<w*h;i++)if(d[i*4+3]>20){const u=i%w,v=i/w|0;if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v}
+  if(x1<0)return null;
+  const mask=sel.mask,margin=sel.margin,r=Math.max(margin,6);
+  return {r,x0:x0/k-r,x1:(x1+1)/k+r,y0:y0/k-r,y1:(y1+1)/k+r,draw(o,X,Y,grow){const g=margin+grow;o.drawImage(mask,-X,-Y);
+    if(g)for(let a=0;a<16;a++)o.drawImage(mask,Math.cos(a*Math.PI/8)*g-X,Math.sin(a*Math.PI/8)*g-Y)}}
+}
+// Turn the model's scores into a selection; the slider sets how strict it is
+function build(){
+  const {values,w,h,seed,flip,crop}=found,score=i=>flip?1-values[i]:values[i];
+  const limit=Math.min(.3+.068*$('size').value,score(seed)*.98);
+  const m=canvasOf(w,h),mx=m.getContext('2d'),md=mx.createImageData(w,h),seen=new Uint8Array(w*h),queue=[seed];seen[seed]=1;let count=0;
+  while(queue.length){const i=queue.pop(),u=i%w;md.data[i*4+3]=255;count++;
+    for(const n of [u>0?i-1:-1,u<w-1?i+1:-1,i-w,i+w])if(n>=0&&n<w*h&&!seen[n]){seen[n]=1;if(score(n)>=limit)queue.push(n)}}
+  mx.putImageData(md,0,0);
+  const o=sel.mask.getContext('2d');o.clearRect(0,0,c.width,c.height);o.drawImage(m,...crop);render();
+  return count/(w*h)
+}
+function setSlider(){$('slabel').textContent=found&&!erasing?'Tighter':'Brush'}
+$('erase').onclick=()=>{if(busy||!sel)return;erasing=!erasing;$('erase').textContent=erasing?'Erase: on':'Erase: off';setSlider()};
+$('size').oninput=()=>{if(found&&sel&&!erasing&&!busy&&!current){build();say('Tap Clean, or adjust the slider')}};
 function strokeShape(pts,r){
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),last=pts.at(-1);
   return {r,x0:Math.min(...xs)-r,x1:Math.max(...xs)+r,y0:Math.min(...ys)-r,y1:Math.max(...ys)+r,
@@ -133,7 +160,7 @@ addEventListener('error',e=>say('Error: '+e.message));addEventListener('unhandle
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const TOUCH='https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite';
 let picking=false,sam=null,sel=null;
-function clearSel(){if(sel){x.putImageData(sel.base,0,0);sel=null}$('remove').hidden=true}
+function clearSel(){if(sel){x.putImageData(sel.base,0,0);sel=null}found=null;erasing=false;$('remove').hidden=$('erase').hidden=true;$('erase').textContent='Erase: off';setSlider()}
 const pause=()=>new Promise(r=>setTimeout(r,250));
 async function loadSam(){
   if(sam)return;
@@ -154,38 +181,24 @@ async function pick(point){
   clearSel();busy=true;say('Finding object…');
   const base=x.getImageData(0,0,c.width,c.height);
   try{
-    // work on a smaller copy to save memory
-    const k=Math.min(1,1024/Math.max(c.width,c.height)),s=document.createElement('canvas');
-    s.width=Math.round(c.width*k);s.height=Math.round(c.height*k);
-    const sx=s.getContext('2d');sx.drawImage(c,0,0,s.width,s.height);
+    const rect=c.getBoundingClientRect(),box=document.querySelector('main').getBoundingClientRect(),per=c.width/rect.width;
+    const left=Math.max(0,Math.floor((box.left-rect.left)*per)),top=Math.max(0,Math.floor((box.top-rect.top)*per));
+    const cw=Math.min(c.width,Math.ceil((box.right-rect.left)*per))-left,ch=Math.min(c.height,Math.ceil((box.bottom-rect.top)*per))-top;
+    const k=Math.min(1,1024/Math.max(cw,ch)),small=canvasOf(Math.max(1,Math.round(cw*k)),Math.max(1,Math.round(ch*k)));
+    small.getContext('2d').drawImage(c,left,top,cw,ch,0,0,small.width,small.height);
+    const key={x:Math.max(0,Math.min(1,(point[0]-left)/cw)),y:Math.max(0,Math.min(1,(point[1]-top)/ch))};
     step('4 finding the object');await pause();
-    const result=sam.segment(s,{keypoint:{x:point[0]/c.width,y:point[1]/c.height}}),mask=result.confidenceMasks[0];
-    const w=mask.width,h=mask.height,values=mask.getAsFloat32Array();
-    step('5 drawing the selection');await pause();
-    const seed=Math.min(h-1,point[1]/c.height*h|0)*w+Math.min(w-1,point[0]/c.width*w|0);
-    // make "high" mean "same object as the tapped pixel", then spread out from the tap
-    const flip=values[seed]<.5,score=i=>flip?1-values[i]:values[i],limit=Math.min(.75,score(seed)*.85);
-    const m=document.createElement('canvas');m.width=w;m.height=h;const mx=m.getContext('2d'),md=mx.createImageData(w,h);
-    let x0=w,y0=h,x1=0,y1=0,count=0;
-    const seen=new Uint8Array(w*h),queue=[seed];seen[seed]=1;
-    while(queue.length){const i=queue.pop(),u=i%w,v=i/w|0;md.data.set([255,60,90,255],i*4);count++;
-      if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v;
-      for(const n of [u>0?i-1:-1,u<w-1?i+1:-1,i-w,i+w])if(n>=0&&n<w*h&&!seen[n]){seen[n]=1;if(score(n)>=limit)queue.push(n)}}
-    result.close();
-    if(!count)throw new Error('nothing found there');
-    if(count>w*h*.6)throw new Error('that selects most of the photo, tap a smaller object');
-    mx.putImageData(md,0,0);
-    const full=document.createElement('canvas');full.width=c.width;full.height=c.height;full.getContext('2d').drawImage(m,0,0,c.width,c.height);
-    const r=Math.max(3,c.width/300);
-    sel={base,shape:{r,x0:x0*c.width/w-r,x1:(x1+1)*c.width/w+r,y0:y0*c.height/h-r,y1:(y1+1)*c.height/h+r,
-      // drawn several times with small offsets so the removed area is slightly wider than the object
-      draw(t,X,Y,grow){const d=r/2+grow;t.drawImage(full,-X,-Y);for(let a=0;a<16;a++)t.drawImage(full,Math.cos(a*Math.PI/8)*d-X,Math.sin(a*Math.PI/8)*d-Y)}}};
-    x.save();x.globalAlpha=.5;x.drawImage(full,0,0);x.restore();
-    step();$('remove').hidden=false;say('Tap Clean, or tap another object')
-  }catch(e){step();x.putImageData(base,0,0);say('Could not select: '+e.message)}
+    const result=sam.segment(small,{keypoint:key}),mask=result.confidenceMasks[0];
+    const w=mask.width,h=mask.height,values=mask.getAsFloat32Array().slice();result.close();
+    const seed=Math.min(h-1,key.y*h|0)*w+Math.min(w-1,key.x*w|0);
+    newSel(Math.max(2,cw/300));
+    found={values,w,h,seed,flip:values[seed]<.5,crop:[left,top,cw,ch]};setSlider();
+    const share=build();
+    step();say(share>.6?'That is a lot. Zoom in, move the slider, or Erase.':'Tap Clean, or adjust with the slider or Erase')
+  }catch(e){step();clearSel();x.putImageData(base,0,0);say('Could not select: '+e.message)}
   busy=false
 }
-$('remove').onclick=()=>{if(busy||!sel||current)return;const {shape,base}=sel;clearSel();apply(shape,base)};
+$('remove').onclick=()=>{if(busy||!sel||current)return;const shape=selectedShape(),base=sel.base;clearSel();if(!shape)return say('Nothing is selected');apply(shape,base)};
 // MI-GAN test: model and runtime load on first use, then stay in memory
 const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
 const MODEL='https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx';
