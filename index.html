@@ -103,22 +103,29 @@ function apply(shape,prev){
   },30)
 }
 
+// Remember the step in progress, so a crash can be reported after the reload
+function step(t){try{t?localStorage.setItem('step',t+' | photo '+c.width+'x'+c.height+' | AI '+(useAI?'on':'off')):localStorage.removeItem('step')}catch{}if(t)say(t+'…')}
+try{const last=localStorage.getItem('step');if(last){say('Last crash during: '+last);localStorage.removeItem('step')}}catch{}
+addEventListener('error',e=>say('Error: '+e.message));addEventListener('unhandledrejection',e=>say('Error: '+(e.reason&&e.reason.message||e.reason)));
 // Tap to select: MediaPipe MagicTouch, a small model made for phones
 const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const TOUCH='https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite';
 let picking=false,sam=null,sel=null;
 function clearSel(){if(sel){x.putImageData(sel.base,0,0);sel=null}$('remove').hidden=true}
+const pause=()=>new Promise(r=>setTimeout(r,250));
 async function loadSam(){
   if(sam)return;
   say('Loading object finder (first time downloads it)…');
-  const T=await import(MP+'/vision_bundle.mjs'),files=await T.FilesetResolver.forVisionTasks(MP+'/wasm');
+  step('1 loading selector code');await pause();const T=await import(MP+'/vision_bundle.mjs');step('2 loading selector engine');await pause();const files=await T.FilesetResolver.forVisionTasks(MP+'/wasm');
+  step('3 loading selector model');await pause();
   sam=await T.InteractiveSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:TOUCH,delegate:'CPU'},outputCategoryMask:true,outputConfidenceMasks:false});
+  step();
 }
 $('pick').onclick=async()=>{
   if(busy||loading||current)return;
   if(picking){picking=false;clearSel();$('pick').textContent='Select: off';return say('Brush mode: paint, then tap Clean')}
   busy=true;$('pick').textContent='Loading…';
-  try{await loadSam();picking=true;say('Tap an object')}catch(e){say('Object finder failed: '+e.message)}
+  try{await loadSam();picking=true;say('Tap an object')}catch(e){step();say('Object finder failed: '+e.message)}
   $('pick').textContent=picking?'Select: on':'Select: off';busy=false
 };
 async function pick(point){
@@ -129,9 +136,11 @@ async function pick(point){
     const k=Math.min(1,1024/Math.max(c.width,c.height)),s=document.createElement('canvas');
     s.width=Math.round(c.width*k);s.height=Math.round(c.height*k);
     const sx=s.getContext('2d');sx.drawImage(c,0,0,s.width,s.height);
+    step('4 finding the object');await pause();
     const result=sam.segment(s,{keypoint:{x:point[0]/c.width,y:point[1]/c.height}}),mask=result.categoryMask;
     const w=mask.width,h=mask.height,values=mask.getAsUint8Array();
     // the object is whatever shares the label found under the finger
+    step('5 drawing the selection');await pause();
     const label=values[Math.min(h-1,point[1]/c.height*h|0)*w+Math.min(w-1,point[0]/c.width*w|0)];
     const m=document.createElement('canvas');m.width=w;m.height=h;const mx=m.getContext('2d'),md=mx.createImageData(w,h);
     let x0=w,y0=h,x1=0,y1=0,count=0;
@@ -147,8 +156,8 @@ async function pick(point){
       // drawn several times with small offsets so the removed area is slightly wider than the object
       draw(t,X,Y,grow){const d=r/2+grow;t.drawImage(full,-X,-Y);for(let a=0;a<16;a++)t.drawImage(full,Math.cos(a*Math.PI/8)*d-X,Math.sin(a*Math.PI/8)*d-Y)}}};
     x.save();x.globalAlpha=.5;x.drawImage(full,0,0);x.restore();
-    $('remove').hidden=false;say('Tap Clean, or tap another object')
-  }catch(e){x.putImageData(base,0,0);say('Could not select: '+e.message)}
+    step();$('remove').hidden=false;say('Tap Clean, or tap another object')
+  }catch(e){step();x.putImageData(base,0,0);say('Could not select: '+e.message)}
   busy=false
 }
 $('remove').onclick=()=>{if(busy||!sel||current)return;const {shape,base}=sel;clearSel();apply(shape,base)};
