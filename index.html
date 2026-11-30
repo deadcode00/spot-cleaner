@@ -30,6 +30,8 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 #stage.straight{overflow:hidden}
 #straightVal{width:42px;text-align:right;color:#bbb;font-weight:500;font-variant-numeric:tabular-nums}
 [data-panel=crop] .slider{padding:8px 12px}
+#looks{flex:0 0 auto;padding:2px 8px 6px}
+#looks button{flex:0 0 auto;min-height:34px;padding:0 14px;border-radius:17px;font-size:13px}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;pointer-events:none;text-align:center;padding:30px}
 #msg{font-size:12px;text-align:center;padding:3px 8px;color:#aaa;min-height:22px}
@@ -105,6 +107,7 @@ body:not([data-active=heal]) #ai{display:none}
   <div class="slider"><span>Brush size</span><input id="csize" type="range" min="1" max="10" value="4" aria-label="Clone brush size"></div>
 </div>
 <div data-panel="adjust" hidden>
+  <div class="row" id="looks"></div>
   <div class="sliders">
   <div class="slider"><span>Brightness</span><input id="bright" type="range" min="50" max="150" value="100" aria-label="Brightness"></div>
   <div class="slider"><span>Contrast</span><input id="contrast" type="range" min="50" max="150" value="100" aria-label="Contrast"></div>
@@ -502,9 +505,29 @@ function preview(){
   vig.style.background=v?VIGN(v):'none';
   fx.hidden=!(v||(!tone&&(wa||ta)))
 }
-function resetAdjust(){$('bright').value=100;$('contrast').value=100;$('satur').value=100;$('warm').value=0;$('tint').value=0;$('high').value=0;$('shadow').value=0;$('vig').value=0;$('sharp').value=0;preview()}
+function resetAdjust(){$('bright').value=100;$('contrast').value=100;$('satur').value=100;$('warm').value=0;$('tint').value=0;$('high').value=0;$('shadow').value=0;$('vig').value=0;$('sharp').value=0;all('#looks button').forEach(b=>b.classList.remove('on'));preview()}
 all('#bright,#contrast,#satur,#warm,#tint,#high,#shadow,#vig,#sharp').forEach(e=>e.oninput=preview);
 $('resetAdjust').onclick=resetAdjust;
+// one-tap looks: a look is only a set of slider values, so it previews and bakes like any slider move
+const LOOKS={
+  Pop:{contrast:114,satur:120,high:-10,sharp:25},
+  Soft:{contrast:92,satur:104,high:-25,shadow:20,warm:6},
+  Warm:{bright:104,warm:20,tint:4,satur:108},
+  Cool:{contrast:106,warm:-20,tint:-6,high:-8},
+  Film:{contrast:96,satur:94,high:-30,shadow:22,warm:8,vig:35},
+  Mono:{contrast:112,satur:0,high:-6,sharp:15}
+};
+{
+  const row=$('looks');
+  for(const k in LOOKS){const b=document.createElement('button');b.textContent=k;b.dataset.look=k;row.appendChild(b)}
+  row.onclick=e=>{
+    const b=e.target.closest('[data-look]');if(!b||busy)return;
+    if(b.classList.contains('on'))return resetAdjust();
+    resetAdjust();const p=LOOKS[b.dataset.look];
+    for(const id in p)document.getElementById(id).value=p[id];
+    b.classList.add('on');preview()
+  }
+}
 $('applyAdjust').onclick=()=>{
   if(!idle())return;const p=values();if(!moved())return say('Move a slider first');
   busy=true;say('Applying…');
