@@ -27,6 +27,9 @@ input[type=range]{flex:1;min-width:0}
 input[type=color]{width:44px;height:38px;border:0;border-radius:10px;background:#2c2c30;flex-shrink:0}
 main{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}
 #stage{position:absolute;transform-origin:center;background:repeating-conic-gradient(#555 0 25%,#777 0 50%) 0 0/20px 20px}
+#stage.straight{overflow:hidden}
+#straightVal{width:42px;text-align:right;color:#bbb;font-weight:500;font-variant-numeric:tabular-nums}
+[data-panel=crop] .slider{padding:8px 12px}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;pointer-events:none;text-align:center;padding:30px}
 #msg{font-size:12px;text-align:center;padding:3px 8px;color:#aaa;min-height:22px}
@@ -117,6 +120,7 @@ body:not([data-active=heal]) #ai{display:none}
 </div>
 <div data-panel="crop" hidden>
   <div class="row"><button data-ratio="0" class="on">Free</button><button data-ratio="1">1:1</button><button data-ratio="0.8">4:5</button><button data-ratio="0.5625">9:16</button><button id="applyCrop" class="primary">Crop</button><button id="rotate">Rotate</button><button id="flip">Flip</button></div>
+  <div class="slider"><span>Straighten</span><input id="straight" type="range" min="-15" max="15" step="0.5" value="0" aria-label="Straighten angle"><b id="straightVal">0°</b></div>
 </div>
 <div id="blurbar" hidden>
   <div data-live="blur">
@@ -192,6 +196,15 @@ let cloneSource=null,cropBox=null;
 function drawOver(){
   ox.clearRect(0,0,over.width,over.height);
   const px=c.width/(stage.offsetWidth||c.width)/view.z;
+  // while straightening, show thirds so the horizon can be lined up
+  if(tab==='crop'&&straight){
+    ox.save();ox.strokeStyle='rgba(255,255,255,.38)';ox.lineWidth=Math.max(1,c.width/480);
+    for(let i=1;i<3;i++){
+      ox.beginPath();ox.moveTo(c.width*i/3,0);ox.lineTo(c.width*i/3,c.height);ox.stroke();
+      ox.beginPath();ox.moveTo(0,c.height*i/3);ox.lineTo(c.width,c.height*i/3);ox.stroke()
+    }
+    ox.restore();return
+  }
   if(sel){ox.save();ox.drawImage(sel.mask,0,0);ox.globalCompositeOperation='source-in';ox.fillStyle='rgba(255,60,90,.5)';ox.fillRect(0,0,over.width,over.height);ox.restore()}
   if(tab==='clone'&&cloneSource){ox.save();ox.lineWidth=2*px;ox.strokeStyle='#fff';ox.beginPath();ox.arc(...cloneSource,cloneRadius(),0,7);ox.stroke();ox.restore()}
   if(tab==='crop'&&cropBox){const [a,b,w,h]=cropBox;ox.fillStyle='rgba(0,0,0,.6)';ox.fillRect(0,0,c.width,c.height);ox.clearRect(a,b,w,h);ox.strokeStyle='#fff';ox.lineWidth=2*px;ox.strokeRect(a,b,w,h)}
@@ -504,20 +517,45 @@ $('applyAdjust').onclick=()=>{
   },30)
 };
 
-// ---------- crop, rotate, flip ----------
-let ratio=0;
+// ---------- crop, rotate, flip, straighten ----------
+let ratio=0;var straight=0;
+// the largest crop of the same shape that still fits inside the photo once it is turned
+function straightK(){
+  const a=Math.abs(straight*Math.PI/180),w=c.width,h=c.height,s=Math.sin(a),k=Math.cos(a);
+  return Math.min(w/(w*k+h*s),h/(w*s+h*k))
+}
+function straightPreview(){
+  const on=tab==='crop'&&straight!==0;
+  stage.classList.toggle('straight',on);
+  c.style.transform=on?'rotate('+straight+'deg) scale('+(1/straightK())+')':'';
+  $('straightVal').textContent=(straight>0?'+':'')+straight+'°';
+  drawOver()
+}
+function clearStraight(){
+  if(!straight)return;
+  straight=0;const e=$('straight');if(e)e.value=0;
+  c.style.transform='';stage.classList.remove('straight');$('straightVal').textContent='0°'
+}
+function straighten(){
+  if(!idle()||!loaded||!straight)return;
+  const a=straight*Math.PI/180,k=straightK(),w=Math.round(c.width*k),h=Math.round(c.height*k);
+  clearStraight();cropBox=null;
+  reshape(w,h,t=>{t.translate(w/2,h/2);t.rotate(a);t.drawImage(c,-c.width/2,-c.height/2)});
+  say('Straightened')
+}
 function startBox(){const w=ratio?Math.min(c.width,c.height*ratio):c.width,h=ratio?w/ratio:c.height;cropBox=ratio?[(c.width-w)/2,(c.height-h)/2,w,h]:null;drawOver()}
 all('[data-ratio]').forEach(b=>b.onclick=()=>{ratio=+b.dataset.ratio;all('[data-ratio]').forEach(o=>o.classList.toggle('on',o===b));if(loaded){startBox();say(ratio?'Drag to move the box':'Drag across the photo to draw a box')}});
 function reshape(w,h,draw){
   if(!idle())return;const prev=snapshot(),t=canvasOf(w,h),tx=t.getContext('2d');draw(tx);setImage(t,w,h);commit(prev);cropBox=null;view.z=1;fit();drawOver()
 }
-$('applyCrop').onclick=()=>{if(!cropBox||cropBox[2]<10||cropBox[3]<10)return say('Draw a box first');const [a,b,w,h]=cropBox.map(Math.round);reshape(w,h,t=>t.drawImage(c,a,b,w,h,0,0,w,h));say('Cropped')};
-$('rotate').onclick=()=>{if(loaded)reshape(c.height,c.width,t=>{t.translate(c.height,0);t.rotate(Math.PI/2);t.drawImage(c,0,0)})};
-$('flip').onclick=()=>{if(loaded)reshape(c.width,c.height,t=>{t.translate(c.width,0);t.scale(-1,1);t.drawImage(c,0,0)})};
+$('applyCrop').onclick=()=>{if(straight)return straighten();if(!cropBox||cropBox[2]<10||cropBox[3]<10)return say('Draw a box first');const [a,b,w,h]=cropBox.map(Math.round);reshape(w,h,t=>t.drawImage(c,a,b,w,h,0,0,w,h));say('Cropped')};
+$('straight').oninput=e=>{straight=+e.target.value;straightPreview()};
+$('rotate').onclick=()=>{if(loaded){clearStraight();reshape(c.height,c.width,t=>{t.translate(c.height,0);t.rotate(Math.PI/2);t.drawImage(c,0,0)})}};
+$('flip').onclick=()=>{if(loaded){clearStraight();reshape(c.width,c.height,t=>{t.translate(c.width,0);t.scale(-1,1);t.drawImage(c,0,0)})}};
 
 // ---------- tabs ----------
 all('[data-tab]').forEach(b=>b.onclick=()=>{
-  if(busy||pointer||comparing)return;tab=b.dataset.tab;clearSel();cropBox=null;settingSource=false;$('source').classList.remove('on');
+  if(busy||pointer||comparing)return;tab=b.dataset.tab;clearSel();cropBox=null;settingSource=false;$('source').classList.remove('on');clearStraight();
   all('[data-tab]').forEach(o=>o.classList.toggle('on',o===b));all('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==tab);
   resetAdjust();if(loaded){if(tab==='crop')startBox();drawOver()}
   say({select:'Paint, or tap, then choose what to do',clone:'Set a source, then paint to copy it',adjust:'Move the sliders, then Apply',crop:'Pick a shape or draw a box'}[tab])
@@ -653,7 +691,7 @@ function openTool(key){
   tool={key,start:snapshot(),undo:[...undoList],redo:[...redoList]};document.body.dataset.active=key;$('toolName').textContent=NAMES[key];screen('tool');say(FIRST[key])
 }
 function closeTool(){
-  tool=null;delete document.body.dataset.active;document.querySelector('[data-tab=select]').click();clearSel();screen('home');buttons();say('')
+  tool=null;delete document.body.dataset.active;clearStraight();document.querySelector('[data-tab=select]').click();clearSel();screen('home');buttons();say('')
 }
 all('[data-tool]').forEach(b=>b.onclick=()=>openTool(b.dataset.tool));
 $('toolCancel').onclick=()=>{
@@ -663,7 +701,7 @@ $('toolCancel').onclick=()=>{
 $('toolOk').onclick=()=>{
   if(!idle()||!tool)return;
   if(tool.key==='adjust'&&moved())$('applyAdjust').click();
-  if(tool.key==='crop'&&cropBox&&cropBox[2]>=10&&cropBox[3]>=10)$('applyCrop').click();
+  if(tool.key==='crop'&&(straight||(cropBox&&cropBox[2]>=10&&cropBox[3]>=10)))$('applyCrop').click();
   const wait=()=>busy?setTimeout(wait,60):closeTool();wait()
 };
 
