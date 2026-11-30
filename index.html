@@ -55,64 +55,61 @@ c.onpointerup=e=>{
   busy=true;say('Fixing…');
   setTimeout(async()=>{
     let ok,note='';
-    if(mode!=='basic'&&session){try{ok=await aiHeal(pts,r)}catch(e){x.putImageData(before,0,0);note='AI failed, used basic. ';ok=heal(pts,r)}}
+    if(useAI){try{ok=await aiHeal(pts,r)}catch(e){x.putImageData(before,0,0);note='AI failed, used basic. ';ok=heal(pts,r)}}
     else ok=heal(pts,r);
     if(ok){history.push(before);if(history.length>5)history.shift();$('undo').disabled=false;say(note+'Done. Undo if it looks wrong.')}
     else say('Area too large. Paint a smaller part.');
     busy=false
   },30)
 };
-// Two optional AI models; only one is kept in memory at a time
-const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
-const MODELS={
-  migan:{label:'MI-GAN',mb:28,url:'https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx'},
-  lama:{label:'LaMa',mb:37,url:'https://huggingface.co/othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx'}};
-const ORDER=['basic','migan','lama'];
-let session=null,mode='basic',loading=false;
-async function loadAI(key){
-  if(!window.ort)await new Promise((ok,no)=>{const t=document.createElement('script');t.src=ORT+'ort.webgpu.min.js';t.onload=ok;t.onerror=()=>{t.remove();no(new Error('runtime did not load'))};document.head.append(t)});
+// MI-GAN test: model and runtime load on first use, then stay in memory
+const ORT='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+const MODEL='https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx';
+let session=null,useAI=false,loading=false;
+// free the storage used by the model that was removed
+try{caches.open('migan').then(c=>c.delete('https://huggingface.co/othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx'))}catch{}
+async function loadAI(){
+  if(!window.ort)await new Promise((ok,no)=>{const t=document.createElement('script');t.src=ORT+'ort.min.js';t.onload=ok;t.onerror=()=>{t.remove();no(new Error('runtime did not load'))};document.head.append(t)});
   ort.env.wasm.wasmPaths=ORT;ort.env.wasm.numThreads=1;
-  const m=MODELS[key];let store=null,res=null;
-  try{store=await caches.open('migan');res=await store.match(m.url)}catch{}
-  if(!res){say('Downloading '+m.label+' (about '+m.mb+' MB)…');res=await fetch(m.url);if(!res.ok)throw new Error('download failed');try{await store.put(m.url,res.clone())}catch{}}
-  say('Starting '+m.label+'…');
-  const data=new Uint8Array(await res.arrayBuffer());
-  // LaMa runs on the graphics chip when available; its weights need this session option
-  const opts=key==='lama'?{executionProviders:navigator.gpu?['webgpu','wasm']:['wasm'],extra:{session:{disable_quant_qdq:'1'}}}:{executionProviders:['wasm']};
-  session=await ort.InferenceSession.create(data,opts);
+  let store=null,res=null;
+  try{store=await caches.open('migan');res=await store.match(MODEL)}catch{}
+  if(!res){say('Downloading model (about 28 MB)…');res=await fetch(MODEL);if(!res.ok)throw new Error('download failed');try{await store.put(MODEL,res.clone())}catch{}}
+  say('Starting model…');
+  session=await ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()),{executionProviders:['wasm']});
 }
 $('ai').onclick=async()=>{
   if(loading||busy)return;
-  const next=ORDER[(ORDER.indexOf(mode)+1)%ORDER.length];
+  if(useAI){useAI=false;$('ai').textContent='AI: off';return say('Using the basic method')}
   loading=true;$('ai').textContent='Loading…';
-  try{
-    if(session){const old=session;session=null;await old.release?.()}
-    mode='basic';
-    if(next!=='basic'){await loadAI(next);mode=next;say(MODELS[next].label+' ready. Paint over a spot.')}
-    else say('Using the basic method');
-  }catch(e){mode=next;say(MODELS[next].label+' failed: '+e.message+'. Tap again to move on.')}
-  $('ai').textContent=mode==='basic'?'AI: off':'AI: '+MODELS[mode].label;loading=false
+  try{if(!session)await loadAI();useAI=true;say('AI ready. Paint over a spot.')}catch(e){say('AI failed: '+e.message)}
+  $('ai').textContent=useAI?'AI: on':'AI: off';loading=false
 };
 async function aiHeal(pts,r){
   const S=512,xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
   const x0=Math.min(...xs)-r,x1=Math.max(...xs)+r,y0=Math.min(...ys)-r,y1=Math.max(...ys)+r;
   // crop around the paint so the rest of the photo keeps full resolution
-  const side=Math.max(S,2*Math.max(x1-x0,y1-y0)),W=Math.round(Math.min(side,c.width)),H=Math.round(Math.min(side,c.height));
+  const grow=Math.max(3,r*.2),side=Math.max(256,2.5*Math.max(x1-x0,y1-y0)),W=Math.round(Math.min(side,c.width)),H=Math.round(Math.min(side,c.height));
   const X=Math.round(Math.max(0,Math.min(c.width-W,(x0+x1-W)/2))),Y=Math.round(Math.max(0,Math.min(c.height-H,(y0+y1-H)/2)));
   const make=(w,h)=>{const e=document.createElement('canvas');e.width=w;e.height=h;return [e,e.getContext('2d',{willReadFrequently:true})]};
-  const [m,mx]=make(W,H);mx.lineCap='round';mx.lineWidth=r*2;mx.beginPath();mx.moveTo(pts[0][0]-X,pts[0][1]-Y);for(const p of pts)mx.lineTo(p[0]-X,p[1]-Y);mx.lineTo(pts.at(-1)[0]-X+.01,pts.at(-1)[1]-Y);mx.stroke();
+  const [m,mx]=make(W,H);mx.lineCap='round';mx.lineWidth=(r+grow)*2;mx.beginPath();mx.moveTo(pts[0][0]-X,pts[0][1]-Y);for(const p of pts)mx.lineTo(p[0]-X,p[1]-Y);mx.lineTo(pts.at(-1)[0]-X+.01,pts.at(-1)[1]-Y);mx.stroke();
   const [,a]=make(S,S);a.drawImage(c,X,Y,W,H,0,0,S,S);const inD=a.getImageData(0,0,S,S).data;
   const [,b]=make(S,S);b.drawImage(m,0,0,S,S);const mkD=b.getImageData(0,0,S,S).data;
-  // MI-GAN: bytes, mask 0 = remove. LaMa: floats 0-1, mask 1 = remove.
-  const lama=mode==='lama',Type=lama?Float32Array:Uint8Array,type=lama?'float32':'uint8';
-  const image=new Type(3*S*S),mask=new Type(S*S);
-  for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)image[k*S*S+i]=lama?inD[i*4+k]/255:inD[i*4+k];const hole=mkD[i*4+3]>0;mask[i]=lama?(hole?1:0):(hole?0:255)}
-  const out=await session.run({[session.inputNames[0]]:new ort.Tensor(type,image,[1,3,S,S]),[session.inputNames[1]]:new ort.Tensor(type,mask,[1,1,S,S])});
+  const image=new Uint8Array(3*S*S),mask=new Uint8Array(S*S);
+  for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)image[k*S*S+i]=inD[i*4+k];mask[i]=mkD[i*4+3]>0?0:255} // 0 = remove, 255 = keep
+  const out=await session.run({[session.inputNames[0]]:new ort.Tensor('uint8',image,[1,3,S,S]),[session.inputNames[1]]:new ort.Tensor('uint8',mask,[1,1,S,S])});
   const o=out[session.outputNames[0]].data,[oc,ox]=make(S,S),res=ox.createImageData(S,S);
   for(let i=0;i<S*S;i++){for(let k=0;k<3;k++)res.data[i*4+k]=o[k*S*S+i];res.data[i*4+3]=255}
   ox.putImageData(res,0,0);
-  const [,f]=make(W,H);f.drawImage(oc,0,0,W,H);const fill=f.getImageData(0,0,W,H).data,md=mx.getImageData(0,0,W,H).data,img=x.getImageData(X,Y,W,H);
-  for(let i=0;i<W*H;i++){const t=md[i*4+3]/255;if(t)for(let k=0;k<3;k++)img.data[i*4+k]+=(fill[i*4+k]-img.data[i*4+k])*t}
+  const [,f]=make(W,H);f.imageSmoothingQuality='high';f.drawImage(oc,0,0,W,H);const fill=f.getImageData(0,0,W,H).data,md=mx.getImageData(0,0,W,H).data,img=x.getImageData(X,Y,W,H);
+  // soft edge that fades outwards only, so the widened area is still fully replaced
+  const [,g]=make(W,H);g.filter='blur('+Math.max(1,grow/2)+'px)';g.drawImage(m,0,0);const soft=g.getImageData(0,0,W,H).data;
+  // grain: how much a pixel differs from its four neighbours, around the spot and inside the fill
+  const detail=(d,inside)=>{let sum=0,n=0;for(let y=1;y<H-1;y++)for(let u=1;u<W-1;u++){const i=y*W+u;if((md[i*4+3]>0)!==inside)continue;
+      const j=i*4+1,v=Math.abs(d[j]-(d[j-4]+d[j+4]+d[j-W*4]+d[j+W*4])/4);sum+=Math.min(v,25);n++}return n?sum/n:0};
+  const around=detail(img.data,false),inside=detail(fill,true),sigma=Math.min(18,Math.sqrt(Math.max(0,around*around-inside*inside))*1.1);
+  for(let i=0;i<W*H;i++){const t=Math.max(md[i*4+3],soft[i*4+3])/255;if(!t)continue;
+    const noise=sigma*Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.2832*Math.random());
+    for(let k=0;k<3;k++)img.data[i*4+k]+=(fill[i*4+k]+noise-img.data[i*4+k])*t}
   x.putImageData(img,X,Y);return true
 }
 
