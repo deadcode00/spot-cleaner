@@ -118,7 +118,7 @@ async function loadSam(){
   say('Loading object finder (first time downloads it)…');
   step('1 loading selector code');await pause();const T=await import(MP+'/vision_bundle.mjs');step('2 loading selector engine');await pause();const files=await T.FilesetResolver.forVisionTasks(MP+'/wasm');
   step('3 loading selector model');await pause();
-  sam=await T.InteractiveSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:TOUCH,delegate:'CPU'},outputCategoryMask:true,outputConfidenceMasks:false});
+  sam=await T.InteractiveSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:TOUCH,delegate:'CPU'},outputCategoryMask:false,outputConfidenceMasks:true});
   step();
 }
 $('pick').onclick=async()=>{
@@ -137,21 +137,24 @@ async function pick(point){
     s.width=Math.round(c.width*k);s.height=Math.round(c.height*k);
     const sx=s.getContext('2d');sx.drawImage(c,0,0,s.width,s.height);
     step('4 finding the object');await pause();
-    const result=sam.segment(s,{keypoint:{x:point[0]/c.width,y:point[1]/c.height}}),mask=result.categoryMask;
-    const w=mask.width,h=mask.height,values=mask.getAsUint8Array();
-    // the object is whatever shares the label found under the finger
+    const result=sam.segment(s,{keypoint:{x:point[0]/c.width,y:point[1]/c.height}}),mask=result.confidenceMasks[0];
+    const w=mask.width,h=mask.height,values=mask.getAsFloat32Array();
     step('5 drawing the selection');await pause();
-    const label=values[Math.min(h-1,point[1]/c.height*h|0)*w+Math.min(w-1,point[0]/c.width*w|0)];
+    const seed=Math.min(h-1,point[1]/c.height*h|0)*w+Math.min(w-1,point[0]/c.width*w|0);
+    // make "high" mean "same object as the tapped pixel", then spread out from the tap
+    const flip=values[seed]<.5,score=i=>flip?1-values[i]:values[i],limit=Math.min(.75,score(seed)*.85);
     const m=document.createElement('canvas');m.width=w;m.height=h;const mx=m.getContext('2d'),md=mx.createImageData(w,h);
     let x0=w,y0=h,x1=0,y1=0,count=0;
-    for(let i=0;i<w*h;i++){if(values[i]!==label)continue;md.data.set([255,60,90,255],i*4);const u=i%w,v=i/w|0;count++;
-      if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v}
+    const seen=new Uint8Array(w*h),queue=[seed];seen[seed]=1;
+    while(queue.length){const i=queue.pop(),u=i%w,v=i/w|0;md.data.set([255,60,90,255],i*4);count++;
+      if(u<x0)x0=u;if(u>x1)x1=u;if(v<y0)y0=v;if(v>y1)y1=v;
+      for(const n of [u>0?i-1:-1,u<w-1?i+1:-1,i-w,i+w])if(n>=0&&n<w*h&&!seen[n]){seen[n]=1;if(score(n)>=limit)queue.push(n)}}
     result.close();
     if(!count)throw new Error('nothing found there');
     if(count>w*h*.6)throw new Error('that selects most of the photo, tap a smaller object');
     mx.putImageData(md,0,0);
     const full=document.createElement('canvas');full.width=c.width;full.height=c.height;full.getContext('2d').drawImage(m,0,0,c.width,c.height);
-    const r=Math.max(4,c.width/150);
+    const r=Math.max(3,c.width/300);
     sel={base,shape:{r,x0:x0*c.width/w-r,x1:(x1+1)*c.width/w+r,y0:y0*c.height/h-r,y1:(y1+1)*c.height/h+r,
       // drawn several times with small offsets so the removed area is slightly wider than the object
       draw(t,X,Y,grow){const d=r/2+grow;t.drawImage(full,-X,-Y);for(let a=0;a<16;a++)t.drawImage(full,Math.cos(a*Math.PI/8)*d-X,Math.sin(a*Math.PI/8)*d-Y)}}};
